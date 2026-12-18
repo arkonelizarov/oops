@@ -10,7 +10,7 @@ Terminal is always in English. You never think about it again.
 
 ### [Download for Mac](https://github.com/arkonelizarov/oops/releases/latest/download/Oops.zip)
 
-<img src="docs/screenshot.png" width="420" alt="The Oops window: Warp and Xcode are always in English, Notes always in Russian">
+<img src="docs/screenshot.png" width="420" alt="The Oops window: Terminal and Xcode are always in English, Notes always in Russian">
 
 </div>
 
