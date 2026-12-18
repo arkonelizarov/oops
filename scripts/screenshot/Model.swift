@@ -6,6 +6,7 @@ import OopsCore
     static var isEmpty = false
     let layouts = [Layout(id: "en", name: "ABC", language: "en"), Layout(id: "ru", name: "Russian", language: "ru")]
     @Published var rules = isEmpty ? [] : [
+        Rule(app: "com.apple.Terminal", name: "Terminal", layout: "en"),
         Rule(app: "dev.warp.Warp-Stable", name: "Warp", layout: "en"),
         Rule(app: "com.apple.dt.Xcode", name: "Xcode", layout: "en"),
         Rule(app: "com.apple.Notes", name: "Notes", layout: "ru"),
@@ -14,7 +15,7 @@ import OopsCore
     @Published var autoUpdate = true
     var message: String?
     var updateNote: String?
-    let front: AppInfo? = AppInfo(id: "dev.warp.Warp-Stable", name: "Warp")
+    let front: AppInfo? = AppInfo(id: "com.apple.Terminal", name: "Terminal")
     var currentLayout: Layout? { layouts[0] }
     var activeRule: Rule? { rules.first }
     static var isPicking = false
