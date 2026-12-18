@@ -162,10 +162,10 @@ final class AppModel: ObservableObject {
         return situation
     }
 
-    /// Starts with the layout that is on now, if it is one Oops offers.
+    /// Starts with English for a recommended app, otherwise with the layout that is on now, if it is one Oops offers.
     func add(_ app: AppInfo) {
         closeList()
-        guard let layout = currentLayout ?? layouts.first else { return }
+        guard let layout = Recommended.layout(for: app.id, current: currentLayout, from: layouts) else { return }
         guard !rules.contains(where: { $0.app == app.id }) else { return }
         save(rules + [Rule(app: app.id, name: app.name, layout: layout.id)])
     }

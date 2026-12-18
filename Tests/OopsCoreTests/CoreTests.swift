@@ -308,6 +308,18 @@ final class RecommendedTests: XCTestCase {
         XCTAssertEqual(others, ["com.apple.Notes"])
     }
 
+    func testRecommendedAppsStartInEnglish() {
+        let ru = Layout(id: "ru", name: "Russian", language: "ru")
+        let us = Layout(id: "us", name: "U.S.", language: "en"), abc = Layout(id: "abc", name: "ABC", language: "en")
+        func start(_ app: String, _ current: Layout?, _ layouts: [Layout]) -> Layout? { Recommended.layout(for: app, current: current, from: layouts) }
+        XCTAssertEqual(start("com.apple.Terminal", ru, [ru, us, abc]), us)
+        XCTAssertEqual(start("com.apple.Terminal", abc, [ru, us, abc]), abc)
+        XCTAssertEqual(start("com.apple.Terminal", nil, [ru, us]), us)
+        XCTAssertEqual(start("com.apple.Terminal", ru, [ru]), ru)
+        XCTAssertEqual(start("com.apple.Notes", ru, [us, ru]), ru)
+        XCTAssertNil(start("com.apple.Terminal", nil, []))
+    }
+
     func testNoAppIsListedTwice() { XCTAssertEqual(Set(Recommended.apps).count, Recommended.apps.count) }
 }
 

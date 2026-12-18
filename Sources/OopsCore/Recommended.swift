@@ -15,4 +15,11 @@ public enum Recommended {
         let recommended = apps.compactMap { app in items.first { id($0) == app } }
         return (recommended, items.filter { !apps.contains(id($0)) })
     }
+
+    /// The layout a new rule starts with: English for a recommended app, otherwise the one that is on now.
+    public static func layout(for app: String, current: Layout?, from layouts: [Layout]) -> Layout? {
+        let usual = current ?? layouts.first
+        guard apps.contains(app), usual?.language != "en" else { return usual }
+        return layouts.first { $0.language == "en" } ?? usual
+    }
 }
