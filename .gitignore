@@ -7,3 +7,4 @@ xcuserdata/
 Config/Local.xcconfig
 Config/*.plist
 Oops.xcodeproj/
+docs/ru/

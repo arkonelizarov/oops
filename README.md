@@ -63,4 +63,4 @@ macOS allows only Latin layouts, so Russian comes back after them.
 
 ---
 
-<sub>[For developers](docs/DEVELOPMENT.md) · [MIT License](LICENSE)</sub>
+<sub>[How Oops keeps you safe](docs/SECURITY-STANDARD-SUMMARY.md) · [For developers](docs/DEVELOPMENT.md) · [MIT License](LICENSE)</sub>
