@@ -23,7 +23,7 @@ struct PanelView: View {
         header
             .opacity(model.message == nil ? 1 : 0)
             .accessibilityHidden(model.message != nil)
-            .overlay(alignment: .leading) { if let message = model.message { note(message).lineLimit(1) } }
+            .overlay(alignment: .leading) { if let message = model.message { note(message).lineLimit(2) } }
         if model.layouts.isEmpty {
             note("Turn on a Russian or English layout in System Settings → Keyboard → Input Sources.")
         } else if model.rules.isEmpty {
@@ -77,7 +77,7 @@ struct PanelView: View {
             Spacer().overlay(alignment: .trailing) { tip }
             // 16 points between the icons: each has 5 more on every side to click.
             HStack(spacing: 6) {
-                button(.launch, model.autoLaunch ? .launchOn : .launchOff, isOn: model.autoLaunch) { model.autoLaunch.toggle() }
+                button(.launch, model.autoLaunch ? .launchOn : .launchOff, isOn: model.autoLaunch) { model.setAutoLaunch(!model.autoLaunch) }
                     .accessibilityLabel("Auto-launch")
                     .accessibilityValue(model.autoLaunch ? "On" : "Off")
                 button(.update, model.autoUpdate ? .updateOn : .updateOff, isOn: model.autoUpdate) { model.autoUpdate.toggle() }

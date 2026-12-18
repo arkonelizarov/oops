@@ -12,6 +12,7 @@ final class MenuWindow: NSObject, NSWindowDelegate {
     private var sizing: NSKeyValueObservation?
     /// Escape was pressed. Returns whether there was something to cancel; otherwise the window closes.
     var onEscape: () -> Bool = { false }
+    var onOpen: () -> Void = {}
     var onClose: () -> Void = {}
 
     init(title: String, content: @escaping () -> some View) {
@@ -50,6 +51,7 @@ final class MenuWindow: NSObject, NSWindowDelegate {
 
     func open() {
         guard !isOpen, item.button?.window != nil else { return }
+        onOpen()
         // A new view every time, so nothing is left over from the last time.
         let controller = NSHostingController(rootView: content().clipShape(Self.shape)
             .overlay(Self.shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)))
