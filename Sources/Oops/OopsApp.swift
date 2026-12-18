@@ -1,43 +1,50 @@
+import Combine
 import SwiftUI
 
 @main
-struct OopsApp: App {
-    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+@MainActor
+final class OopsApp: NSObject, NSApplicationDelegate {
+    private static let shared = OopsApp()
+    private let model = AppModel()
+    private let motion = LogoMotion()
+    private lazy var window = MenuWindow(title: "Oops") { [model] in PanelView(model: model) }
+    private var watching: Set<AnyCancellable> = []
 
-    var body: some Scene {
-        MenuBarExtra {
-            PanelView(model: delegate.model)
-        } label: {
-            MenuBarLabel(model: delegate.model)
+    static func main() {
+        NSApplication.shared.delegate = shared
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.run()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = .shortcuts(app: "Oops", closing: window)
+        window.onEscape = { [model] in
+            defer { model.closeList() }
+            return model.choices != nil
         }
-        .menuBarExtraStyle(.window)
-    }
-}
-
-private struct MenuBarLabel: View {
-    @ObservedObject var model: AppModel
-    @StateObject private var motion = LogoMotion()
-
-    var body: some View {
-        Image(nsImage: Logo.menuBarImage(motion.pose))
-            .accessibilityLabel(model.activeRule.map { "Oops: keeps the layout in \($0.name)" } ?? "Oops")
-            .onAppear { motion.move(to: target) }
-            .onChange(of: target) { motion.move(to: $1) }
+        window.onClose = { [model] in
+            model.closeList()
+            model.message = nil
+        }
+        // Both tell about a change just before it happens.
+        model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.moveLogo() }.store(in: &watching)
+        motion.$pose.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.showLogo() }.store(in: &watching)
+        model.start()
+        moveLogo()
+        showLogo()
     }
 
-    private var target: Logo.Pose {
+    private func moveLogo() {
         let letters: CGFloat = switch model.currentLayout?.language {
         case "en": -1
         case "ru": 1
         default: 0
         }
-        return Logo.Pose(letters: letters, closed: model.activeRule == nil ? 0 : 1)
+        motion.move(to: Logo.Pose(letters: letters, closed: model.activeRule == nil ? 0 : 1))
+        showLogo()
     }
-}
 
-@MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = AppModel()
-
-    func applicationDidFinishLaunching(_ notification: Notification) { model.start() }
+    private func showLogo() {
+        window.show(Logo.menuBarImage(motion.pose), label: model.activeRule.map { "Oops: keeps the layout in \($0.name)" } ?? "Oops")
+    }
 }

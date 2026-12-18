@@ -16,10 +16,6 @@ struct PanelView: View {
         .frame(width: 290)
         // Opaque, so the desktop does not show through (also in screenshots).
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
-        .onDisappear {
-            model.closeList()
-            model.message = nil
-        }
     }
 
     @ViewBuilder private var main: some View {
