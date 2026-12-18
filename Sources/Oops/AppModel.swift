@@ -179,11 +179,11 @@ final class AppModel: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let app = AppList.app(at: url.path) else {
-            message = "This app cannot have its own layout"
+            message = "A language cannot be locked to this app"
             return
         }
         if Keyboard.panelOnlyApps.contains(app.id) {
-            message = "\(app.name) cannot have its own layout"
+            message = "A language cannot be locked to \(app.name)"
             return
         }
         add(app)
