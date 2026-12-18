@@ -17,6 +17,7 @@
 - **Always the right layout.** Choose English or Russian for an app, and it is on whenever you are in that app.
 - **Your own layouts.** Oops offers the ones turned on in System Settings.
 - **Everything else stays as it was.** Other apps get back the layout you last used in them.
+- **See it at a glance.** The lock in the menu bar shows the current layout. It is closed while Oops holds it.
 
 One small window in the menu bar, and no permissions to give.
 

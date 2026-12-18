@@ -11,14 +11,16 @@ import AppKit
         NSColor.white.set()
         NSRect(origin: .zero, size: size).fill()
         Logo.drawAppIcon(in: CGRect(x: 10, y: 20, width: 320, height: 320))
-        let states: [(String, Logo.Pose)] = [("No rule", .init()), ("Opening", .init(gaze: -0.5, awake: 0.5)),
-                                              ("English", .init(gaze: -1, awake: 1)), ("Russian", .init(gaze: 1, awake: 1))]
+        let states: [(String, Logo.Pose)] = [("No rule", .init(letters: -1)), ("Closing", .init(letters: -1, closed: 0.5)),
+                                              ("English", .init(letters: -1, closed: 1)), ("Rolling", .init(letters: 0.6, closed: 1)),
+                                              ("Russian", .init(letters: 1, closed: 1)), ("Other", .init())]
         for (index, (name, pose)) in states.enumerated() {
-            let x = 360 + CGFloat(index) * 155
-            Logo.draw(pose, in: CGRect(x: x, y: 170, width: 126, height: 112), color: .black)
-            Logo.draw(pose, in: CGRect(x: x + 53, y: 105, width: 20, height: 17), color: .black)
+            let x = 360 + CGFloat(index) * 105
+            Logo.draw(pose, in: CGRect(x: x, y: 225, width: 90, height: 90), color: .black)
+            Logo.draw(pose, in: CGRect(x: x + 10, y: 130, width: 70, height: 70), color: .black, small: true)
+            Logo.draw(pose, in: CGRect(x: x + 36, y: 95, width: 18, height: 18), color: .black, small: true)
             let text = NSAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.gray])
-            text.draw(at: NSPoint(x: x + 63 - text.size().width / 2, y: 60))
+            text.draw(at: NSPoint(x: x + 45 - text.size().width / 2, y: 60))
         }
         try bitmap.representation(using: .png, properties: [:])!.write(to: URL(filePath: CommandLine.arguments[1]))
     }

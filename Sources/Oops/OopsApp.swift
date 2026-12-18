@@ -26,12 +26,12 @@ private struct MenuBarLabel: View {
     }
 
     private var target: Logo.Pose {
-        let gaze: CGFloat = switch model.currentLayout?.language {
+        let letters: CGFloat = switch model.currentLayout?.language {
         case "en": -1
         case "ru": 1
         default: 0
         }
-        return Logo.Pose(gaze: gaze, awake: model.activeRule == nil ? 0 : 1)
+        return Logo.Pose(letters: letters, closed: model.activeRule == nil ? 0 : 1)
     }
 }
 

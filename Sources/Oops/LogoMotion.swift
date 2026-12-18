@@ -27,11 +27,11 @@ import AppKit
         let elapsed = min(now - last, 0.05)
         last = now
         var next = pose
-        (next.gaze, speed.gaze) = Self.spring(pose.gaze, speed.gaze, target.gaze, elapsed: elapsed)
-        (next.awake, speed.awake) = Self.spring(pose.awake, speed.awake, target.awake, elapsed: elapsed)
+        (next.letters, speed.letters) = Self.spring(pose.letters, speed.letters, target.letters, elapsed: elapsed)
+        (next.closed, speed.closed) = Self.spring(pose.closed, speed.closed, target.closed, elapsed: elapsed)
         pose = next
-        if abs(target.gaze - pose.gaze) < 0.004, abs(target.awake - pose.awake) < 0.004,
-           abs(speed.gaze) < 0.04, abs(speed.awake) < 0.04 { stop() }
+        if abs(target.letters - pose.letters) < 0.004, abs(target.closed - pose.closed) < 0.004,
+           abs(speed.letters) < 0.04, abs(speed.closed) < 0.04 { stop() }
     }
 
     private func stop() {
