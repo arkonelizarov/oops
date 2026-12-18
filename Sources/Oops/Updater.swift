@@ -2,9 +2,6 @@ import AppKit
 import Security
 import OopsCore
 
-/// The bundle identifier of the next version. This one is the last with the old identifier, and the only one that accepts both.
-private let nextBundleID = "co.superdone.oops"
-
 /// Installs new releases from GitHub by itself. A download is used only if it is signed with the
 /// same team's Developer ID, notarized by Apple and newer than this copy; otherwise it is ignored.
 @MainActor
@@ -19,8 +16,6 @@ final class Updater {
     private var clearing: Task<Void, Never>?
     private var isEnabled: @MainActor () -> Bool = { false }
     private var mayRestart: @MainActor () -> Bool = { false }
-    /// Called right before a copy with another bundle identifier takes over, and again with `false` if that failed.
-    var onRename: (Bool) -> Void = { _ in }
     /// What the updater is doing, in a few words, or nil when there is nothing to say.
     var onNote: (String?) -> Void = { _ in }
 
@@ -122,12 +117,12 @@ final class Updater {
         return app
     }
 
-    /// One of the two identifiers, same team, Developer ID, notarized, every nested part intact, and the version
+    /// Same identifier, same team, Developer ID, notarized, every nested part intact, and the version
     /// the release promised.
     nonisolated private func verify(_ app: URL, version: Version) async throws {
         var code: SecStaticCode?
         var requirement: SecRequirement?
-        let text = Signature.requirement(identifiers: [bundleID, nextBundleID], team: team)
+        let text = Signature.requirement(identifier: bundleID, team: team)
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
               SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement else {
             throw OopsError("Could not check the download.")
@@ -142,14 +137,7 @@ final class Updater {
     /// Swaps the app in place and opens the new copy quietly, once this one is gone.
     private func install(_ app: URL) throws {
         let installed = Bundle.main.bundleURL
-        let isRenamed = Release.identifier(of: app) != bundleID
-        if isRenamed { onRename(true) }
-        do {
-            _ = try FileManager.default.replaceItemAt(installed, withItemAt: app)
-        } catch {
-            if isRenamed { onRename(false) }
-            throw error
-        }
+        _ = try FileManager.default.replaceItemAt(installed, withItemAt: app)
         let reopen = Process()
         reopen.executableURL = URL(filePath: "/bin/sh")
         reopen.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; /usr/bin/open -g \"$0\" --args \"$2\"",

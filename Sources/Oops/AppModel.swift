@@ -25,8 +25,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Version 0.2.0 and older did not tell the new copy that an update opened it.
-    let isFirstRunAfterOldUpdate: Bool
+    /// The bundle identifier up to 0.2.1.
+    static let oldBundleID = "com.arkonelizarov.oops"
+    /// The settings came from there just now, so the login item of that version has to be replaced too.
+    private let hasMoved: Bool
 
     private let defaults: UserDefaults
     private let updater: Updater
@@ -36,34 +38,26 @@ final class AppModel: ObservableObject {
     /// Does nothing to the Mac until `start`.
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        hasMoved = UserDefaults(suiteName: Self.oldBundleID).map {
+            Move.settings(["rules", "free", "autoLaunch", "autoUpdate"], from: $0, to: defaults)
+        } ?? false
         let saved = defaults.data(forKey: "rules").flatMap { try? JSONDecoder().decode([Rule].self, from: $0) } ?? []
         rules = saved
         keeper = Keeper(rules: Rule.table(saved), free: defaults.string(forKey: "free"))
         autoUpdate = defaults.object(forKey: "autoUpdate") as? Bool ?? true
-        isFirstRunAfterOldUpdate = defaults.object(forKey: "autoLaunch") != nil && !defaults.bool(forKey: "updatesQuietly")
         func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
         updater = Updater(repository: info("OopsUpdateRepository"), team: info("OopsTeam"))
     }
 
     /// `mayRestart` says whether an update would disturb nobody.
     func start(mayRestart: @escaping @MainActor () -> Bool) {
-        if defaults.object(forKey: "autoLaunch") == nil {
-            // Only once. After that the user decides, here or in System Settings.
+        if defaults.object(forKey: "autoLaunch") == nil || (hasMoved && defaults.bool(forKey: "autoLaunch")) {
+            // Only once, and once more under the new name. After that the user decides, here or in System Settings.
             setAutoLaunch(true)
         } else {
             readAutoLaunch()
         }
-        defaults.set(true, forKey: "updatesQuietly")
         updater.onNote = { [weak self] in self?.updateNote = $0 }
-        // For macOS the renamed copy is another app, so this one takes its login item away. The new copy reads
-        // `autoLaunch` and adds its own.
-        updater.onRename = { [weak self] isStarting in
-            guard let self else { return }
-            if isStarting { readAutoLaunch() }
-            guard autoLaunch else { return }
-            let problem = AutoLaunch.set(!isStarting, MainApp(), app: "Oops")
-            if let problem { NSLog("Oops, while changing its name: %@", problem) }
-        }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false },
                       mayRestart: mayRestart)
 
@@ -225,8 +219,6 @@ final class AppModel: ObservableObject {
 
     func readAutoLaunch() {
         let isOn = MainApp().state == .on
-        // So the renamed copy does not turn on what was turned off in System Settings.
-        defaults.set(isOn, forKey: "autoLaunch")
         if autoLaunch != isOn { autoLaunch = isOn }
     }
 

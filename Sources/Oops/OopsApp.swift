@@ -11,9 +11,19 @@ final class OopsApp: NSObject, NSApplicationDelegate {
     private var watching: Set<AnyCancellable> = []
 
     static func main() {
+        quitOldCopy()
+        // Only now: the model reads and moves the settings when it is made.
         NSApplication.shared.delegate = shared
         NSApplication.shared.setActivationPolicy(.accessory)
         NSApplication.shared.run()
+    }
+
+    /// For macOS a copy with the old bundle identifier is another app, so both could run and argue about the layout.
+    private static func quitOldCopy() {
+        let old = NSRunningApplication.runningApplications(withBundleIdentifier: AppModel.oldBundleID)
+        old.forEach { $0.terminate() }
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while old.contains(where: { !$0.isTerminated }), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -47,7 +57,7 @@ final class OopsApp: NSObject, NSApplicationDelegate {
 
     /// Opened by macOS at login or by an update, not by a person: no window then.
     private var startedQuietly: Bool {
-        if CommandLine.arguments.contains(Updater.quietly) || model.isFirstRunAfterOldUpdate { return true }
+        if CommandLine.arguments.contains(Updater.quietly) { return true }
         let event = NSAppleEventManager.shared().currentAppleEvent
         return event?.eventID == kAEOpenApplication
             && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem

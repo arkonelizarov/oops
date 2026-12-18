@@ -366,24 +366,70 @@ final class AutoLaunchTests: XCTestCase {
 }
 
 final class SignatureTests: XCTestCase {
-    func testAcceptsExactlyTheseNames() {
-        let text = Signature.requirement(identifiers: ["com.example.old", "com.example.new"], team: "ABCDE12345")
+    func testChecksEverything() {
+        let text = Signature.requirement(identifier: "com.example.app", team: "ABCDE12345")
         var requirement: SecRequirement?
         XCTAssertEqual(SecRequirementCreateWithString(text as CFString, [], &requirement), errSecSuccess)
-        // Without the brackets, the first name alone would be enough and nothing else would be checked.
-        XCTAssertTrue(text.contains("and (identifier \"com.example.old\" or identifier \"com.example.new\") and"))
-        for part in ["anchor apple generic", "subject.OU] = \"ABCDE12345\"", "1.2.840.113635.100.6.2.6", "notarized"] { XCTAssertTrue(text.contains(part)) }
+        XCTAssertFalse(text.contains(" or "))
+        for part in ["anchor apple generic", "identifier \"com.example.app\"", "subject.OU] = \"ABCDE12345\"", "1.2.840.113635.100.6.2.6", "notarized"] {
+            XCTAssertTrue(text.contains(part))
+        }
     }
 
     func testAnotherAppFromAppleIsRefused() throws {
         var code: SecStaticCode?, requirement: SecRequirement?
         let app = URL(filePath: "/System/Applications/Calculator.app")
         XCTAssertEqual(SecStaticCodeCreateWithPath(app as CFURL, [], &code), errSecSuccess)
-        for names in [["com.example.old", "com.example.new"], ["com.apple.calculator", "com.example.new"]] {
-            let text = Signature.requirement(identifiers: names, team: "ABCDE12345")
+        for name in ["com.example.app", "com.apple.calculator"] {
+            let text = Signature.requirement(identifier: name, team: "ABCDE12345")
             XCTAssertEqual(SecRequirementCreateWithString(text as CFString, [], &requirement), errSecSuccess)
             XCTAssertNotEqual(SecStaticCodeCheckValidity(try XCTUnwrap(code), [], requirement), errSecSuccess)
         }
+    }
+}
+
+final class MoveTests: XCTestCase {
+    private final class FakeStore: SettingsStore {
+        var values: [String: Any]
+        /// A key that cannot be written.
+        var broken: String?
+        init(_ values: [String: Any] = [:]) { self.values = values }
+        func object(forKey key: String) -> Any? { values[key] }
+        func set(_ value: Any?, forKey key: String) { if key != broken { values[key] = value } }
+        func removeObject(forKey key: String) { values[key] = nil }
+    }
+
+    private let keys = ["rules", "free", "autoLaunch", "autoUpdate"]
+
+    func testMovesOnce() {
+        let old = FakeStore(["rules": Data([1, 2]), "free": "ru", "autoLaunch": false, "other": 1]), new = FakeStore()
+        XCTAssertTrue(Move.settings(keys, from: old, to: new))
+        XCTAssertEqual(new.values["rules"] as? Data, Data([1, 2]))
+        XCTAssertEqual(new.values["free"] as? String, "ru")
+        XCTAssertEqual(new.values["autoLaunch"] as? Bool, false)
+        XCTAssertNil(new.values["autoUpdate"])
+        XCTAssertEqual(Array(old.values.keys), ["other"])
+        // An old copy that is opened again must not undo what was changed since.
+        old.values = ["free": "en"]
+        XCTAssertFalse(Move.settings(keys, from: old, to: new))
+        XCTAssertEqual(new.values["free"] as? String, "ru")
+    }
+
+    func testAFailureLosesNothingAndIsTriedAgain() {
+        let old = FakeStore(["rules": Data([1]), "free": "ru"]), new = FakeStore()
+        new.broken = "rules"
+        XCTAssertFalse(Move.settings(keys, from: old, to: new))
+        XCTAssertEqual(old.values.count, 2)
+        new.broken = nil
+        XCTAssertTrue(Move.settings(keys, from: old, to: new))
+        XCTAssertEqual(new.values["rules"] as? Data, Data([1]))
+        XCTAssertTrue(old.values.isEmpty)
+    }
+
+    func testANewInstallHasNothingToMove() {
+        let new = FakeStore()
+        XCTAssertFalse(Move.settings(keys, from: FakeStore(), to: new))
+        XCTAssertNil(new.values["autoLaunch"])
     }
 }
 
