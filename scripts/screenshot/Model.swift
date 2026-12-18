@@ -7,6 +7,7 @@ import OopsCore
     let layouts = [Layout(id: "en", name: "ABC", language: "en"), Layout(id: "ru", name: "Russian", language: "ru")]
     @Published var rules = isEmpty ? [] : [
         Rule(app: "com.apple.Terminal", name: "Terminal", layout: "en"),
+        Rule(app: "dev.warp.Warp-Stable", name: "Warp", layout: "en"),
         Rule(app: "com.apple.dt.Xcode", name: "Xcode", layout: "en"),
         Rule(app: "com.apple.Notes", name: "Notes", layout: "ru"),
     ]
