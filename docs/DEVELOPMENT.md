@@ -24,5 +24,5 @@ You need Xcode and `brew install xcodegen`. Put your team into `Config/Local.xcc
 - **"Automatically switch to a document's input source":** rules still win. In other apps, macOS restores the layout, not Oops.
 - **Updates** are downloaded at once and replace the app when its window is closed or has not been touched for five minutes.
 - **The window** opens when a person opens Oops, but not at login or after an update.
-- **The bundle identifier** was `com.arkonelizarov.oops` up to 0.2.1. The first start moves the settings from there.
+- **The bundle identifier** was `com.arkonelizarov.oops` up to 0.2.2. The first start moves the settings from there.
 - If something else keeps changing the layout, Oops corrects it at most five times a second.

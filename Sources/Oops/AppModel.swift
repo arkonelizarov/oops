@@ -25,7 +25,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The bundle identifier up to 0.2.1.
+    /// The bundle identifier up to 0.2.2.
     static let oldBundleID = "com.arkonelizarov.oops"
     private let move: Move.Result
 

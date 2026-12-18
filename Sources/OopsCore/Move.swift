@@ -15,7 +15,7 @@ public enum Move {
         var values: [String: Any] = [:]
         for key in ["rules", "free", "autoUpdate"] { values[key] = old.object(forKey: key) }
         let wasOn = old.object(forKey: "autoLaunch") as? Bool
-        // 0.2.0 did not notice when it was turned off in System Settings. 0.2.1 did, and only that one saved the second key.
+        // 0.2.0 did not notice when it was turned off in System Settings. Later versions did, and only they saved the second key.
         let isExact = old.object(forKey: "updatesQuietly") as? Bool == true
         // If it was on for sure, nothing is saved, and the start adds the login item as after a first installation.
         if wasOn == false || (wasOn == true && !isExact) { values["autoLaunch"] = false }
