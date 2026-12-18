@@ -1,0 +1,184 @@
+import AppKit
+@preconcurrency import Carbon
+import OopsCore
+import ServiceManagement
+import UniformTypeIdentifiers
+
+@MainActor
+final class AppModel: ObservableObject {
+    struct AppInfo: Identifiable, Equatable { let id: String; let name: String }
+
+    @Published private(set) var rules: [Rule]
+    @Published private(set) var layouts: [Layout] = []
+    /// The app in front. Oops itself does not count.
+    @Published private(set) var front: AppInfo?
+    @Published private(set) var current: String?
+    @Published var message: String?
+    @Published private(set) var updateNote: String?
+    /// Open Oops at login.
+    @Published var autoLaunch: Bool {
+        didSet { defaults.set(autoLaunch, forKey: "autoLaunch"); updateLoginItem() }
+    }
+    /// Install new versions by itself. Turning it on checks at once.
+    @Published var autoUpdate: Bool {
+        didSet {
+            defaults.set(autoUpdate, forKey: "autoUpdate")
+            if autoUpdate, !oldValue { Task { await updater.check() } }
+        }
+    }
+    let canUpdate: Bool
+
+    private let defaults: UserDefaults
+    private let updater: Updater
+    private var keeper: Keeper
+    private var follow: Task<Void, Never>?
+
+    /// Does nothing to the Mac until `start`.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let saved = defaults.data(forKey: "rules").flatMap { try? JSONDecoder().decode([Rule].self, from: $0) } ?? []
+        rules = saved
+        keeper = Keeper(rules: Rule.table(saved))
+        autoLaunch = defaults.object(forKey: "autoLaunch") as? Bool ?? true
+        autoUpdate = defaults.object(forKey: "autoUpdate") as? Bool ?? true
+        func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
+        canUpdate = !info("OopsUpdateRepository").isEmpty
+        updater = Updater(repository: info("OopsUpdateRepository"), team: info("OopsTeam"))
+    }
+
+    func start() {
+        updateLoginItem()
+        updater.onNote = { [weak self] in self?.updateNote = $0 }
+        updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false },
+                      canRestart: { !NSApp.windows.contains { $0.isKeyWindow } })
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(appActivated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(layoutChanged), name: NSWorkspace.didWakeNotification, object: nil)
+        // Without `deliverImmediately`, macOS holds these back while Oops is in the background, which is always.
+        let system = DistributedNotificationCenter.default()
+        system.addObserver(self, selector: #selector(layoutChanged), name: .init(kTISNotifySelectedKeyboardInputSourceChanged as String),
+                           object: nil, suspensionBehavior: .deliverImmediately)
+        system.addObserver(self, selector: #selector(layoutsChanged), name: .init(kTISNotifyEnabledKeyboardInputSourcesChanged as String),
+                           object: nil, suspensionBehavior: .deliverImmediately)
+        layouts = Keyboard.choices()
+        activate(NSWorkspace.shared.frontmostApplication)
+    }
+
+    // MARK: - What happens on the Mac
+
+    @objc private func appActivated(_ note: Notification) {
+        activate(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+    }
+
+    @objc private func layoutChanged() { obey(keeper.layoutChanged(Keyboard.situation())) }
+
+    @objc private func layoutsChanged() {
+        layouts = Keyboard.choices()
+        obey(keeper.rulesChanged(Rule.table(rules), Keyboard.situation()))
+    }
+
+    private func activate(_ app: NSRunningApplication?) {
+        // Oops's own window, the lock screen and password prompts are not a move to another app.
+        let ignored = [Bundle.main.bundleIdentifier, "com.apple.loginwindow", "com.apple.SecurityAgent"]
+        if let id = app?.bundleIdentifier, ignored.contains(id) { return }
+        front = app.flatMap { app in app.bundleIdentifier.map { AppInfo(id: $0, name: app.localizedName ?? $0) } }
+        obey(keeper.activated(app?.bundleIdentifier, Keyboard.situation()))
+        keepChecking(atLeast: 0.6)
+    }
+
+    private func obey(_ action: Keeper.Action) {
+        switch action {
+        case .select(let id): Keyboard.select(id)
+        case .wait: if follow == nil { keepChecking(atLeast: 0) }
+        case .nothing: break
+        }
+        current = Keyboard.situation().current
+    }
+
+    /// Looks again for a moment after a change of app, because a late switch may still arrive, and for as long
+    /// as the keeper waits for a password field or a panel to close.
+    private func keepChecking(atLeast time: Double) {
+        follow?.cancel()
+        follow = Task { [weak self] in
+            var passed = 0.0
+            while true {
+                let pause = passed < 0.6 ? 0.1 : 0.25
+                try? await Task.sleep(for: .seconds(pause))
+                guard !Task.isCancelled, let self else { return }
+                passed += pause
+                let action = self.keeper.check(Keyboard.situation())
+                if action == .nothing, passed >= time { break }
+                self.obey(action)
+            }
+            self?.follow = nil
+        }
+    }
+
+    // MARK: - Rules
+
+    var currentLayout: Layout? { layouts.first { $0.id == current } }
+
+    /// The rule that holds the layout right now.
+    var activeRule: Rule? { rules.first { $0.app == front?.id && layouts.map(\.id).contains($0.layout) } }
+
+    /// Open apps without a rule, the one in front first.
+    var suggestions: [AppInfo] {
+        let open = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
+            .compactMap { app in app.bundleIdentifier.map { AppInfo(id: $0, name: app.localizedName ?? $0) } }
+            .filter { app in !rules.contains { $0.app == app.id } && !Keyboard.panelOnlyApps.contains(app.id) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return open.filter { $0.id == front?.id } + open.filter { $0.id != front?.id }
+    }
+
+    /// Starts with the layout that is on now, if it is one Oops offers.
+    func add(_ app: AppInfo) {
+        message = nil
+        guard let layout = currentLayout ?? layouts.first else { return }
+        guard !rules.contains(where: { $0.app == app.id }) else { return }
+        save(rules + [Rule(app: app.id, name: app.name, layout: layout.id)])
+    }
+
+    func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose an App"
+        panel.prompt = "Add"
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(filePath: "/Applications")
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        guard let id = Bundle(url: url)?.bundleIdentifier else {
+            message = "\(name) has no identifier, so Oops cannot recognise it."
+            return
+        }
+        if Keyboard.panelOnlyApps.contains(id) {
+            message = "\(name) opens on top of other apps and macOS does not announce it, so it cannot have its own layout yet."
+            return
+        }
+        add(AppInfo(id: id, name: name))
+    }
+
+    func set(_ layout: String, for rule: Rule) {
+        save(rules.map { $0.id == rule.id ? Rule(app: $0.app, name: $0.name, layout: layout) : $0 })
+    }
+
+    func remove(_ rule: Rule) { save(rules.filter { $0.id != rule.id }) }
+
+    private func save(_ new: [Rule]) {
+        rules = new
+        defaults.set(try? JSONEncoder().encode(new), forKey: "rules")
+        obey(keeper.rulesChanged(Rule.table(new), Keyboard.situation()))
+    }
+
+    private func updateLoginItem() {
+        let service = SMAppService.mainApp
+        do {
+            if autoLaunch, service.status != .enabled { try service.register() }
+            if !autoLaunch, service.status == .enabled { try service.unregister() }
+        } catch {
+            message = "Could not change the login item: \(error.localizedDescription)"
+        }
+    }
+}

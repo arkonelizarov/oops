@@ -1,0 +1,238 @@
+import XCTest
+@testable import OopsCore
+
+private let en = "layout.en", ru = "layout.ru", ja = "method.ja"
+
+/// A pretend Mac: it does what the keeper says and reports the change back, as macOS does.
+private struct Mac {
+    var keeper: Keeper
+    var s = Keeper.Situation(now: 100, current: ru, installed: [en, ru, ja], latin: [en])
+    var selected: [String] = []
+    var last = Keeper.Action.nothing
+
+    init(_ rules: [String: String], current: String = ru) {
+        keeper = Keeper(rules: rules)
+        s.current = current
+    }
+
+    mutating func open(_ app: String?) { obey(keeper.activated(app, s)) }
+    mutating func press(_ layout: String) { s.current = layout; obey(keeper.layoutChanged(s)) }
+    mutating func wait(_ time: TimeInterval) { s.now += time; obey(keeper.check(s)) }
+    mutating func set(_ rules: [String: String]) { obey(keeper.rulesChanged(rules, s)) }
+
+    private mutating func obey(_ action: Keeper.Action) {
+        last = action
+        guard case .select(let layout) = action else { return }
+        selected.append(layout)
+        s.current = layout
+        _ = keeper.layoutChanged(s)
+    }
+}
+
+final class KeeperTests: XCTestCase {
+    func testAppWithARuleGetsItsLayout() {
+        var mac = Mac(["warp": en])
+        mac.open("telegram")
+        XCTAssertEqual(mac.selected, [])
+        mac.open("warp")
+        XCTAssertEqual(mac.selected, [en])
+    }
+
+    func testNothingIsSwitchedWhenTheLayoutIsAlreadyRight() {
+        var mac = Mac(["warp": en], current: en)
+        mac.open("warp")
+        XCTAssertEqual(mac.selected, [])
+        XCTAssertEqual(mac.last, .nothing)
+    }
+
+    func testSwitchByHandIsUndoneInAnAppWithARule() {
+        var mac = Mac(["warp": en], current: en)
+        mac.open("warp")
+        mac.press(ru)
+        XCTAssertEqual(mac.s.current, en)
+    }
+
+    func testSwitchByHandStaysInOtherApps() {
+        var mac = Mac(["warp": en], current: en)
+        mac.open("telegram")
+        mac.press(ru)
+        mac.wait(5)
+        XCTAssertEqual(mac.s.current, ru)
+        XCTAssertEqual(mac.selected, [])
+    }
+
+    func testOtherAppsGetTheirLayoutBack() {
+        var mac = Mac(["warp": en, "word": ru], current: ja)
+        mac.open("telegram")
+        mac.open("warp")
+        mac.open("word")
+        mac.press(en)
+        XCTAssertEqual(mac.s.current, ru)
+        mac.open("notes")
+        XCTAssertEqual(mac.s.current, ja)
+    }
+
+    func testStartingInsideAnAppWithARuleKeepsTheLayoutForOtherApps() {
+        var mac = Mac(["warp": en])
+        mac.open("warp")
+        XCTAssertEqual(mac.s.current, en)
+        mac.open("notes")
+        XCTAssertEqual(mac.s.current, ru)
+    }
+
+    func testLateSwitchAfterQuickCmdTabIsPutRight() {
+        var mac = Mac(["warp": en])
+        mac.open("telegram")
+        mac.open("warp")
+        mac.open("telegram")
+        mac.press(en) // Warp's layout arrives when Telegram is already in front.
+        XCTAssertEqual(mac.s.current, ru)
+        XCTAssertEqual(mac.keeper.free, ru)
+        mac.open("warp")
+        mac.press(ru) // And the other way round.
+        XCTAssertEqual(mac.s.current, en)
+    }
+
+    func testUserCanSwitchSoonAfterComingBack() {
+        var mac = Mac(["warp": en])
+        mac.open("warp")
+        mac.open("telegram")
+        mac.wait(0.6)
+        XCTAssertEqual(mac.last, .nothing)
+        mac.press(en)
+        XCTAssertEqual(mac.s.current, en)
+        XCTAssertEqual(mac.keeper.free, en)
+    }
+
+    func testSystemSettingForDocumentsIsNotDoubled() {
+        var mac = Mac(["warp": en])
+        mac.s.systemRemembers = true
+        mac.open("telegram")
+        mac.open("warp")
+        XCTAssertEqual(mac.s.current, en)
+        mac.press(ru) // macOS restores the document's layout after we switched.
+        XCTAssertEqual(mac.s.current, en)
+        mac.open("telegram")
+        XCTAssertEqual(mac.selected, [en, en], "macOS brings back the layout of other apps itself")
+    }
+
+    func testPasswordFieldWaitsForARussianRule() {
+        var mac = Mac(["word": ru], current: en)
+        mac.s.isSecure = true
+        mac.open("word")
+        XCTAssertEqual(mac.last, .wait)
+        XCTAssertEqual(mac.selected, [])
+        mac.s.isSecure = false
+        mac.wait(0.25)
+        XCTAssertEqual(mac.s.current, ru)
+    }
+
+    func testPasswordFieldDoesNotStopAnEnglishRule() {
+        var mac = Mac(["warp": en])
+        mac.s.isSecure = true
+        mac.open("warp")
+        XCTAssertEqual(mac.s.current, en)
+    }
+
+    func testLayoutForcedByAPasswordFieldIsNotRemembered() {
+        var mac = Mac(["warp": en])
+        mac.open("safari")
+        mac.s.isSecure = true
+        mac.press(en)
+        XCTAssertEqual(mac.keeper.free, ru)
+    }
+
+    func testFreeLayoutComesBackAfterAPasswordField() {
+        var mac = Mac(["warp": en])
+        mac.open("warp")
+        mac.s.isSecure = true
+        mac.open("safari")
+        mac.wait(10)
+        XCTAssertEqual(mac.last, .wait)
+        mac.s.isSecure = false
+        mac.wait(0.25)
+        XCTAssertEqual(mac.s.current, ru)
+    }
+
+    func testRaycastOnTopCanUseAnyLayout() {
+        var mac = Mac(["warp": en], current: en)
+        mac.open("warp")
+        mac.s.isPanelOpen = true
+        mac.press(ru)
+        XCTAssertEqual(mac.s.current, ru)
+        XCTAssertEqual(mac.last, .wait)
+        mac.s.isPanelOpen = false
+        mac.wait(0.25)
+        XCTAssertEqual(mac.s.current, en)
+    }
+
+    func testDoesNotFightAnotherAppForever() {
+        var mac = Mac(["warp": en], current: en)
+        mac.open("warp")
+        for _ in 0..<50 { mac.press(ru) }
+        XCTAssertEqual(mac.selected.count, Keeper.maxCorrections)
+        XCTAssertEqual(mac.last, .wait)
+        mac.wait(1)
+        XCTAssertEqual(mac.s.current, en)
+    }
+
+    func testRuleWorksAtOnceForTheAppInFront() {
+        var mac = Mac([:])
+        mac.open("warp")
+        mac.set(["warp": en])
+        XCTAssertEqual(mac.s.current, en)
+        mac.set([:])
+        XCTAssertEqual(mac.s.current, ru, "Without the rule, the old layout is back")
+    }
+
+    func testMissingLayoutMeansNoRule() {
+        var mac = Mac(["warp": "layout.removed"])
+        mac.open("warp")
+        XCTAssertEqual(mac.selected, [])
+        mac.press(en)
+        XCTAssertEqual(mac.s.current, en)
+    }
+
+    func testMissingFreeLayoutIsForgotten() {
+        var mac = Mac(["warp": en], current: ja)
+        mac.open("warp")
+        mac.s.installed.remove(ja)
+        mac.open("telegram")
+        XCTAssertEqual(mac.s.current, en)
+        XCTAssertEqual(mac.keeper.free, en)
+    }
+
+    func testAppWithoutABundleID() {
+        var mac = Mac(["warp": en])
+        mac.open("warp")
+        mac.open(nil)
+        XCTAssertEqual(mac.s.current, ru)
+    }
+}
+
+final class LayoutTests: XCTestCase {
+    private let birmanRu = Layout(id: "a", name: "Russian – Ilya Birman Typography", language: "ru")
+    private let birmanEn = Layout(id: "b", name: "English – Ilya Birman Typography", language: "en")
+    private let abc = Layout(id: "c", name: "ABC", language: "en")
+    private let german = Layout(id: "d", name: "German", language: "de")
+
+    func testChoices() {
+        XCTAssertEqual(Layout.choices([birmanRu, german, birmanEn, abc]), [birmanEn, abc, birmanRu])
+    }
+
+    func testShortNames() {
+        XCTAssertTrue(Layout.haveShortNames([birmanEn, birmanRu]))
+        XCTAssertFalse(Layout.haveShortNames([birmanEn, abc, birmanRu]))
+    }
+
+    func testRulesSurviveSaving() throws {
+        let rules = [Rule(app: "dev.warp", name: "Warp", layout: "b")]
+        XCTAssertEqual(try JSONDecoder().decode([Rule].self, from: JSONEncoder().encode(rules)), rules)
+        XCTAssertEqual(Rule.table(rules), ["dev.warp": "b"])
+    }
+
+    func testVersions() {
+        XCTAssertTrue(Version("0.9")! < Version("v0.10")!)
+        XCTAssertNil(Version("new"))
+    }
+}

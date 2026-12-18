@@ -1,0 +1,52 @@
+#!/bin/bash
+# Builds Oops with Xcode. Needs XcodeGen and Config/Local.xcconfig with your developer team.
+# Usage: build.sh [--install] [--unsigned] | build.sh --test | build.sh --release [BUILD_SETTING=VALUE ...]
+# --release signs with Developer ID, has Apple notarize the app and writes build/Oops.zip for any Mac.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p build/Oops.iconset build/tools
+
+swiftc -swift-version 6 -parse-as-library -o build/tools/icon Sources/Oops/Logo.swift scripts/icon.swift
+build/tools/icon build/Oops.iconset
+iconutil -c icns build/Oops.iconset -o build/Oops.icns
+xcodegen generate --quiet
+
+if [[ ${1:-} == --test ]]; then
+	exec xcodebuild test -quiet -project Oops.xcodeproj -scheme Tests -destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode.noindex
+fi
+
+if [[ ${1:-} == --release ]]; then
+	archive=build/release.noindex/Oops.xcarchive
+	rm -rf build/release.noindex build/Oops.zip
+	mkdir -p build/release.noindex
+	xcodebuild archive -quiet -project Oops.xcodeproj -scheme Oops -configuration Release \
+		-destination "generic/platform=macOS" -derivedDataPath build/xcode.noindex -archivePath "$archive" \
+		-allowProvisioningUpdates -allowProvisioningDeviceRegistration "${@:2}"
+	xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist Config/Export/ExportOptions.plist \
+		-exportPath build/release.noindex/upload -allowProvisioningUpdates
+	echo "Uploaded. Waiting for Apple's check…"
+	for _ in $(seq 1 60); do
+		if xcodebuild -exportNotarizedApp -archivePath "$archive" -exportPath build/release.noindex/app >/dev/null 2>&1; then
+			ditto -c -k --keepParent build/release.noindex/app/Oops.app build/Oops.zip
+			echo "Ready: build/Oops.zip"
+			exit 0
+		fi
+		sleep 20
+	done
+	echo "Apple has not approved the app yet. See Xcode → Window → Organizer." >&2
+	exit 1
+fi
+
+signing=()
+[[ " $* " != *" --unsigned "* ]] || signing=(CODE_SIGNING_ALLOWED=NO)
+xcodebuild build -quiet -project Oops.xcodeproj -scheme Oops -configuration Release \
+	-destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode.noindex ${signing[@]+"${signing[@]}"}
+app=build/xcode.noindex/Build/Products/Release/Oops.app
+# Keep this working copy out of Spotlight and "Open With".
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/$app" || true
+echo "Built: $app"
+
+if [[ " $* " == *" --install "* ]]; then
+	ditto "$app" /Applications/Oops.app
+	echo "Installed: /Applications/Oops.app"
+fi
