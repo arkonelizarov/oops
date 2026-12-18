@@ -1,5 +1,5 @@
 # Logo ideas as SVG on a 100 x 100 tile. F is the mark, B is what shows through it.
-# Row 1 develops the switch that stands on EN, row 2 the lock.
+# All of them are a lock that keeps EN.
 import pathlib, sys
 
 def poly(points, c):
@@ -27,17 +27,43 @@ def rect(x, y, w, h, r, c="F"):
 def shackle(y, r, w, leg, cx=50, c="F"):
     return f'<path fill="none" stroke="{c}" stroke-width="{w}" d="M{cx - r} {y}V{y - leg}A{r} {r} 0 0 1 {cx + r} {y - leg}V{y}"/>'
 
+def E(cx, cy, h, c="F"):
+    t, w = h * .255, h * .66; x, y, g = cx - w / 2, cy - h / 2, (h - 3 * t) / 2; s, m = x + t * 1.1, x + w * .93
+    return poly([(x, y), (x + w, y), (x + w, y + t), (s, y + t), (s, y + t + g), (m, y + t + g), (m, y + 2 * t + g), (s, y + 2 * t + g),
+                 (s, y + h - t), (x + w, y + h - t), (x + w, y + h), (x, y + h)], c)
+
+def N(cx, cy, h, c="F"):
+    w, b, k = h * .82, h * .268, h * .42; n, y, r = cx - w / 2, cy - h / 2, cx + w / 2
+    return poly([(n, y), (n + b, y), (r - b, y + h - k), (r - b, y), (r, y), (r, y + h), (r - b, y + h), (n + b, y + k), (n + b, y + h), (n, y + h)], c)
+
+def R(cx, cy, h, c="F", back="B"):
+    k = h / 70
+    return f'<g transform="translate({cx - 51 * k:.2f} {cy - 50 * k:.2f}) scale({k:.4f})"><path fill="{c}" d="M20 15H55A23.5 23.5 0 0 1 66 59L82 85H60L46 61H40V85H20Z"/>' \
+        f'<path fill="{back}" d="M40 32H54a6.500 6.500 0 0 1 0 13H40Z"/></g>'
+
+def U(cx, cy, h, c="F"):
+    w, t = h * .76, h * .27; r = (w - t) / 2; y = cy - h / 2
+    return f'<path fill="none" stroke="{c}" stroke-width="{t:.2f}" d="M{cx - r:.2f} {y:.2f}V{y + h - r - t / 2:.2f}A{r:.2f} {r:.2f} 0 0 0 {cx + r:.2f} {y + h - r - t / 2:.2f}V{y:.2f}"/>'
+
+def windows(y, h, inside):
+    """Two dials of a combination lock."""
+    w = f'<rect x="17.500" y="{y}" width="30.500" height="{h}" rx="7"/><rect x="52" y="{y}" width="30.500" height="{h}" rx="7"/>'
+    return f'<g fill="B">{w}</g><clipPath id="w">{w}</clipPath><g clip-path="url(#w)">{inside}</g>'
+
 IDEAS = {
-    "Two languages": rect(5, 27, 90, 46, 23) + rect(47, 32, 43, 36, 18, "B") + en(68.5, 50, 18.5, "F") + ru(27.5, 50, 17),
-    "Key switch": rect(6, 24, 88, 52, 17) + rect(37, 30, 51, 40, 12, "B") + en(62.5, 50, 23, "F"),
-    "Up and down": rect(21, 7, 58, 86, 24) + rect(27, 13, 46, 40, 18, "B") + en(50, 33, 21, "F") + ru(50, 71.5, 18),
-    "Lock in a switch": rect(5, 18, 90, 64, 32) + shackle(44, 10, 6.5, 6, 64, "B") + rect(42, 42, 44, 29, 9, "B") + en(64, 56.5, 18, "F"),
-    "Close-up": rect(-40, 16, 128, 68, 34) + rect(22, 23, 59, 54, 27, "B") + en(51.5, 50, 28, "F"),
-    "Letters lock": shackle(50, 27.2, 11.6, 2) + en(50, 69, 42, "F", .13),
-    "Key lock": shackle(40, 17, 11, 9) + rect(12, 48, 76, 44, 15) + f'<rect fill="F" stroke="B" stroke-width="8" x="12" y="36" width="76" height="46" rx="15"/>' + rect(12, 36, 76, 46, 15) + en(50, 59, 27),
-    "Switch lock": shackle(46, 20, 11, 11) + rect(8, 41, 84, 48, 14) + rect(36, 47, 50, 36, 9, "B") + en(61, 65, 21.5, "F"),
-    "Round lock": shackle(44, 17, 11, 12) + '<circle fill="B" cx="50" cy="62" r="35"/><circle fill="F" cx="50" cy="62" r="30.5"/>' + en(50, 62, 25.5),
-    "Arch lock": '<path fill="F" d="M14 44A36 36 0 0 1 86 44V90H14Z"/><path fill="B" d="M35 44A15 15 0 0 1 65 44Z"/><path stroke="B" stroke-width="5" d="M10 46H90"/>' + en(50, 69, 28),
+    "Code lock": shackle(46, 19, 11, 11) + rect(9, 41, 82, 50, 14) + windows(49, 34, E(32.75, 66, 23) + N(67.25, 66, 23)),
+    "Code lock, turning": shackle(44, 19, 11, 10) + rect(9, 39, 82, 53, 14)
+        + windows(46, 39, "".join(E(32.75, y, 19) + N(67.25, y, 19) if y == 65.5 else R(32.75, y, 19) + U(67.25, y, 19) for y in (41.5, 65.5, 89.5))),
+    "Letters lock": shackle(48.2, 27.15, 11.6, .2) + en(50, 69, 42, "F", .13),
+    "Arch lock": '<path fill="F" d="M14 43A36 34 0 0 1 86 43Z"/><path fill="B" d="M35 44A15 15 0 0 1 65 44Z"/><path fill="F" d="M14 48H86V77A14 14 0 0 1 72 91H28A14 14 0 0 1 14 77Z"/>' + en(50, 69.5, 27),
+    "One piece": '<path fill="F" d="M14 45A36 36 0 0 1 86 45V77A14 14 0 0 1 72 91H28A14 14 0 0 1 14 77Z"/><path fill="B" d="M33 43A17 17 0 0 1 67 43Z"/>' + en(50, 67, 29),
+    "World lock": '<path fill="F" d="M14 45A36 36 0 0 1 86 45Z"/><path fill="none" stroke="B" stroke-width="4.5" d="M50 6V46M31 46C31 28 38 14 50 7C62 14 69 28 69 46M16 28.500H84"/>'
+        + rect(10, 50, 80, 41, 12) + en(50, 70.5, 25),
+    "Spoken lock": shackle(42, 18, 11, 10) + '<path fill="F" d="M26 36H74A16 16 0 0 1 90 52V62A16 16 0 0 1 74 78H44L24 95V78A15 15 0 0 1 10 62V52A16 16 0 0 1 26 36Z"/>' + en(50, 57, 25),
+    "Key lock": shackle(39, 18, 11, 8) + rect(12, 50, 76, 43, 15) + '<rect fill="F" stroke="B" stroke-width="8" x="12" y="34" width="76" height="49" rx="15"/>' + rect(12, 34, 76, 49, 15) + en(50, 58.5, 28),
+    "Leaf lock": shackle(47, 20, 13, 12) + '<path fill="F" d="M12 41H64A24 24 0 0 1 88 65V67A24 24 0 0 1 64 91H12Z"/>' + en(48, 66, 28),
+    "App lock": shackle(42, 18, 11, 9) + rect(10, 36, 80, 56, 13) + '<path stroke="B" stroke-width="4.500" d="M8 51.500H92"/>'
+        + "".join(f'<circle fill="B" cx="{x}" cy="43.500" r="2.600"/>' for x in (21, 29.5, 38)) + en(50, 71.5, 24),
 }
 
 out = pathlib.Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
