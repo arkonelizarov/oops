@@ -31,7 +31,7 @@ struct PanelView: View {
         if model.layouts.isEmpty {
             note("Turn on a Russian or English layout in System Settings → Keyboard → Input Sources.")
         } else if model.rules.isEmpty {
-            Text("Click + to give an app its own layout.").font(.callout).foregroundStyle(.secondary)
+            Text("Click + to lock a language to an app.").font(.callout).foregroundStyle(.secondary)
         }
         if model.rules.count > 8 { ScrollView { rows }.frame(height: 300) } else if !model.rules.isEmpty { rows }
         footer
