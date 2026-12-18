@@ -51,10 +51,14 @@ final class AppModel: ObservableObject {
             // Only once. After that the user decides, here or in System Settings.
             setAutoLaunch(true)
         } else {
-            readAutoLaunch()
+            takeLoginBack()
         }
         defaults.set(true, forKey: "updatesQuietly")
         updater.onNote = { [weak self] in self?.updateNote = $0 }
+        updater.onRename = { [weak self] isStarting in
+            guard let self else { return }
+            if isStarting { Handover.leave(MainApp(), defaults) } else { takeLoginBack() }
+        }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false },
                       mayRestart: mayRestart)
 
@@ -210,13 +214,22 @@ final class AppModel: ObservableObject {
 
     func setAutoLaunch(_ on: Bool) {
         defaults.set(on, forKey: "autoLaunch")
+        defaults.removeObject(forKey: "leftLogin")
         message = AutoLaunch.set(on, MainApp(), app: "Oops")
         readAutoLaunch()
     }
 
     func readAutoLaunch() {
         let isOn = MainApp().state == .on
+        // So the renamed copy does not turn on what was turned off in System Settings.
+        if !Handover.isUnderWay(defaults) { defaults.set(isOn, forKey: "autoLaunch") }
         if autoLaunch != isOn { autoLaunch = isOn }
+    }
+
+    /// After a handover to a renamed copy that did not happen.
+    private func takeLoginBack() {
+        if let problem = Handover.takeBack(MainApp(), defaults, app: "Oops") { message = problem }
+        readAutoLaunch()
     }
 
     private struct MainApp: LoginItem {
