@@ -1,5 +1,16 @@
 import Foundation
 
+extension Data {
+    /// Collects an answer from the network and stops as soon as it is longer than it may be.
+    public init<Bytes: AsyncSequence>(_ bytes: Bytes, limit: Int) async throws where Bytes.Element == UInt8 {
+        self.init()
+        for try await byte in bytes {
+            guard count < limit else { throw OopsError("The answer is too long.") }
+            append(byte)
+        }
+    }
+}
+
 /// The newest release, as GitHub describes it.
 public struct Release: Equatable, Sendable {
     public let version: Version

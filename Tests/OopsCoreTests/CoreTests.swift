@@ -316,6 +316,19 @@ final class ReleaseTests: XCTestCase {
         XCTAssertThrowsError(try Release(json: Data("<html>".utf8)))
     }
 
+    func testStopsReadingAnAnswerThatIsTooLong() async throws {
+        let exact = AsyncStream<UInt8> { for byte in 1...3 { $0.yield(UInt8(byte)) }; $0.finish() }
+        let data = try await Data(exact, limit: 3)
+        XCTAssertEqual(data, Data([1, 2, 3]))
+
+        // Without the limit, this would never end.
+        let endless = AsyncStream<UInt8> { 0 }
+        do {
+            _ = try await Data(endless, limit: 3)
+            XCTFail("It must stop")
+        } catch is OopsError {}
+    }
+
     func testReadsTheVersionFromTheDiskEveryTime() throws {
         let app = FileManager.default.temporaryDirectory.appending(path: "OopsTests-\(UUID().uuidString).app")
         defer { try? FileManager.default.removeItem(at: app) }
