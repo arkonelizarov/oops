@@ -62,6 +62,7 @@ final class MenuWindow: NSObject, NSWindowDelegate {
             MainActor.assumeIsolated { self?.place(controller.preferredContentSize) }
         }
         panel.lastUsed = ProcessInfo.processInfo.systemUptime
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         panel.makeKeyAndOrderFront(nil)
         // The button drops its highlight when the mouse goes up, which ends its own event loop.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
@@ -70,6 +71,12 @@ final class MenuWindow: NSObject, NSWindowDelegate {
     }
 
     @objc func close() {
+        hide()
+        // Opened from Finder, the app is in front, and without a window the keyboard would go nowhere.
+        if NSApp.isActive { NSApp.hide(nil) }
+    }
+
+    private func hide() {
         guard isOpen else { return }
         panel.orderOut(nil)
         item.button?.highlight(false)
@@ -80,7 +87,7 @@ final class MenuWindow: NSObject, NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) {
         // A click on the icon closes the window by itself. Closing it here first would make that click open it again.
         if let icon = item.button?.window?.frame, icon.contains(NSEvent.mouseLocation), NSEvent.pressedMouseButtons != 0 { return }
-        close()
+        hide()
     }
 
     private static let shape = RoundedRectangle(cornerRadius: 14)

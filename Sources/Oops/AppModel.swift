@@ -25,6 +25,9 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Version 0.2.0 and older did not tell the new copy that an update opened it.
+    let isFirstRunAfterOldUpdate: Bool
+
     private let defaults: UserDefaults
     private let updater: Updater
     private var keeper: Keeper
@@ -37,6 +40,7 @@ final class AppModel: ObservableObject {
         rules = saved
         keeper = Keeper(rules: Rule.table(saved), free: defaults.string(forKey: "free"))
         autoUpdate = defaults.object(forKey: "autoUpdate") as? Bool ?? true
+        isFirstRunAfterOldUpdate = defaults.object(forKey: "autoLaunch") != nil && !defaults.bool(forKey: "updatesQuietly")
         func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
         updater = Updater(repository: info("OopsUpdateRepository"), team: info("OopsTeam"))
     }
@@ -49,6 +53,7 @@ final class AppModel: ObservableObject {
         } else {
             readAutoLaunch()
         }
+        defaults.set(true, forKey: "updatesQuietly")
         updater.onNote = { [weak self] in self?.updateNote = $0 }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false },
                       mayRestart: mayRestart)

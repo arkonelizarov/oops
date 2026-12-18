@@ -31,9 +31,26 @@ final class OopsApp: NSObject, NSApplicationDelegate {
         // Both tell about a change just before it happens.
         model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.moveLogo() }.store(in: &watching)
         motion.$pose.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.showLogo() }.store(in: &watching)
+        let isQuiet = startedQuietly
         model.start(mayRestart: { [window] in window.mayRestart })
         moveLogo()
         showLogo()
+        // The menu bar places the icon a moment after launch, and the window hangs under it.
+        if !isQuiet { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [window] in window.open() } }
+    }
+
+    /// Opened again from Finder or Spotlight.
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        window.open()
+        return false
+    }
+
+    /// Opened by macOS at login or by an update, not by a person: no window then.
+    private var startedQuietly: Bool {
+        if CommandLine.arguments.contains(Updater.quietly) || model.isFirstRunAfterOldUpdate { return true }
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        return event?.eventID == kAEOpenApplication
+            && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
     }
 
     private func moveLogo() {
