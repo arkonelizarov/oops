@@ -487,3 +487,46 @@ final class ReleaseTests: XCTestCase {
         }
     }
 }
+
+final class ReopenTests: XCTestCase {
+    /// Runs the script with a stand-in for `open` that starts Oops only at the given try.
+    private func reopen(startsAt start: Int) throws -> (opened: [String], status: Int32) {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "OopsTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let open = folder.appending(path: "open"), log = folder.appending(path: "log"), running = folder.appending(path: "running")
+        try """
+        #!/bin/sh
+        kill -0 "$OLD_COPY" 2>/dev/null && echo "too early" >> '\(log.path)'
+        echo "$@" >> '\(log.path)'
+        [ "$(wc -l < '\(log.path)')" -lt \(start) ] || touch '\(running.path)'
+        """.write(to: open, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: open.path)
+
+        let ending = Process()
+        ending.executableURL = URL(filePath: "/bin/sleep")
+        ending.arguments = ["0.3"]
+        try ending.run()
+        let shell = Process()
+        shell.executableURL = URL(filePath: "/bin/sh")
+        shell.environment = ["OLD_COPY": String(ending.processIdentifier)]
+        shell.arguments = ["-c", Reopen.script(open: "'\(open.path)'", isRunning: "test -e '\(running.path)'"),
+                           "/My Apps/Oops.app", String(ending.processIdentifier), "--quietly"]
+        try shell.run()
+        shell.waitUntilExit()
+        let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
+        return (lines, shell.terminationStatus)
+    }
+
+    func testOpensTheNewCopyOnceAfterTheOldOneIsGone() throws {
+        let result = try reopen(startsAt: 1)
+        XCTAssertEqual(result.opened, ["-g /My Apps/Oops.app --args --quietly"])
+        XCTAssertEqual(result.status, 0)
+    }
+
+    func testOpensAgainIfTheFirstTimeNothingStarted() throws {
+        let result = try reopen(startsAt: 2)
+        XCTAssertEqual(result.opened.count, 2)
+        XCTAssertEqual(result.status, 0)
+    }
+}
