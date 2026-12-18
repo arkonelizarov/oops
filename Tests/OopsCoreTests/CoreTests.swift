@@ -295,6 +295,22 @@ final class SearchTests: XCTestCase {
     }
 }
 
+final class RecommendedTests: XCTestCase {
+    func testTerminalsAndEditorsComeFirst() {
+        let (recommended, others) = Recommended.split(["com.apple.Notes", "com.apple.dt.Xcode", "com.apple.Safari", "dev.warp.Warp-Stable", "com.apple.Terminal"]) { $0 }
+        XCTAssertEqual(recommended, ["com.apple.Terminal", "dev.warp.Warp-Stable", "com.apple.dt.Xcode"])
+        XCTAssertEqual(others, ["com.apple.Notes", "com.apple.Safari"])
+    }
+
+    func testNothingToRecommend() {
+        let (recommended, others) = Recommended.split(["com.apple.Notes"]) { $0 }
+        XCTAssertEqual(recommended, [])
+        XCTAssertEqual(others, ["com.apple.Notes"])
+    }
+
+    func testNoAppIsListedTwice() { XCTAssertEqual(Set(Recommended.apps).count, Recommended.apps.count) }
+}
+
 final class ReleaseTests: XCTestCase {
     private func release(tag: String = "v0.2.0", name: String = "Oops.zip", size: Int = 900_000,
                          url: String = "https://github.com/a/b/Oops.zip") throws -> Release {

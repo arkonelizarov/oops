@@ -128,7 +128,7 @@ final class AppModel: ObservableObject {
     /// The rule that holds the layout right now.
     var activeRule: Rule? { rules.first { $0.app == front?.id && layouts.map(\.id).contains($0.layout) } }
 
-    /// Shows every app without a rule: the one in front, then the open ones, then the rest.
+    /// Shows every app without a rule: the recommended ones, the one in front, the open ones, then the rest.
     func openList() {
         message = nil
         choices = []
@@ -141,9 +141,11 @@ final class AppModel: ObservableObject {
             let elsewhere = running.compactMap { $0.bundleURL }.compactMap { AppList.app(at: $0.path) }.filter { !known.contains($0.id) }
             let hidden = Keyboard.panelOnlyApps.union(rules.map(\.app)).union([Bundle.main.bundleIdentifier ?? ""])
             let all = (elsewhere + installed).filter { !hidden.contains($0.id) }
-            choices = all.filter { $0.id == front?.id }
-                + all.filter { $0.id != front?.id && open.contains($0.id) }
-                + all.filter { $0.id != front?.id && !open.contains($0.id) }
+            let (recommended, others) = Recommended.split(all) { $0.id }
+            choices = recommended
+                + others.filter { $0.id == front?.id }
+                + others.filter { $0.id != front?.id && open.contains($0.id) }
+                + others.filter { $0.id != front?.id && !open.contains($0.id) }
         }
     }
 
