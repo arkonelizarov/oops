@@ -13,6 +13,7 @@ You need Xcode and `brew install xcodegen`. Put your team and bundle ID into `Co
 ## How it works
 
 `Keeper` decides, `AppModel` listens to macOS and obeys, `Keyboard` talks to Text Input Sources.
+`MenuWindow` is the menu bar icon with its window.
 
 - **A switch by hand** in an app with a rule is undone at once.
 - **Apps without a rule** share one layout, the last one used in any of them. It comes back after an app with a rule.
