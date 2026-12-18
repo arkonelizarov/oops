@@ -1,4 +1,4 @@
-// Usage: screenshot OUTPUT.png [empty] [tip] [dark]. Draws the panel with a soft shadow. Built and run by scripts/screenshot.sh.
+// Usage: screenshot OUTPUT.png [empty] [list] [tip] [dark]. Draws the panel with a soft shadow. Built and run by scripts/screenshot.sh.
 import AppKit
 import SwiftUI
 
@@ -19,6 +19,7 @@ MainActor.assumeIsolated {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.accessory)
     NSApp.appearance = NSAppearance(named: CommandLine.arguments.contains("dark") ? .darkAqua : .aqua)
+    AppModel.isPicking = CommandLine.arguments.contains("list")
     AppModel.isEmpty = CommandLine.arguments.contains("empty")
     let view = NSHostingView(rootView: PanelView(model: AppModel(), hovered: CommandLine.arguments.contains("tip") ? .launch : nil).environment(\.controlActiveState, .key))
     view.frame = NSRect(origin: .zero, size: view.fittingSize)

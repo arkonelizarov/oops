@@ -10,20 +10,25 @@ struct PanelView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            header
-            if let message = model.message { note(message) }
-            if model.layouts.isEmpty {
-                note("Turn on a Russian or English layout in System Settings → Keyboard → Input Sources.")
-            } else if model.rules.isEmpty {
-                Text("Click + to give an app its own layout.").font(.callout).foregroundStyle(.secondary)
-            }
-            if model.rules.count > 8 { ScrollView { rows }.frame(height: 300) } else if !model.rules.isEmpty { rows }
-            footer
+            if let choices = model.choices { AppPicker(model: model, apps: choices) } else { main }
         }
         .padding(14)
         .frame(width: 290)
         // Opaque, so the desktop does not show through (also in screenshots).
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+        .onDisappear { model.closeList() }
+    }
+
+    @ViewBuilder private var main: some View {
+        header
+        if let message = model.message { note(message) }
+        if model.layouts.isEmpty {
+            note("Turn on a Russian or English layout in System Settings → Keyboard → Input Sources.")
+        } else if model.rules.isEmpty {
+            Text("Click + to give an app its own layout.").font(.callout).foregroundStyle(.secondary)
+        }
+        if model.rules.count > 8 { ScrollView { rows }.frame(height: 300) } else if !model.rules.isEmpty { rows }
+        footer
     }
 
     /// The app in front and the layout it has now.
@@ -61,27 +66,18 @@ struct PanelView: View {
 
     private var footer: some View {
         HStack(spacing: 14) {
-            Menu {
-                ForEach(model.suggestions) { app in Button(app.name) { model.add(app) } }
-                Divider()
-                Button("Choose App…") { model.chooseApp() }
-            } label: {
-                Image(systemName: "plus")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(model.layouts.isEmpty)
-            .help("Add an app")
-            .accessibilityLabel("Add an app")
+            Button { model.openList() } label: { Image(systemName: "plus") }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.primary)
+                .disabled(model.layouts.isEmpty)
+                .help("Add an app")
+                .accessibilityLabel("Add an app")
             Spacer().overlay(alignment: .trailing) { tip }
             IconToggle(isOn: $model.autoLaunch, icon: "play.circle", name: "Auto-launch")
                 .onHover { hover(.launch, $0) }
-            if model.canUpdate {
-                IconToggle(isOn: $model.autoUpdate, icon: "checkmark.icloud", name: "Auto-update")
-                    .accessibilityHint("Version \(version)")
-                    .onHover { hover(.update, $0) }
-            }
+            IconToggle(isOn: $model.autoUpdate, icon: "checkmark.icloud", name: "Auto-update")
+                .accessibilityHint("Version \(version)")
+                .onHover { hover(.update, $0) }
             Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
@@ -145,7 +141,7 @@ private struct RuleRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(nsImage: icon).resizable().frame(width: 24, height: 24).accessibilityHidden(true)
+            Image(nsImage: AppList.icon(rule.app)).resizable().frame(width: 24, height: 24).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(rule.name).lineLimit(1)
                 if !isInstalled { Text("Its layout is turned off").font(.caption).foregroundStyle(.secondary) }
@@ -178,11 +174,60 @@ private struct RuleRow: View {
     }
 
     private var isInstalled: Bool { model.layouts.contains { $0.id == rule.layout } }
+}
 
-    private var icon: NSImage {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: rule.app) else {
-            return NSWorkspace.shared.icon(for: .application)
+/// Every installed app, with a search. Return adds the first one, Escape goes back.
+private struct AppPicker: View {
+    @ObservedObject var model: AppModel
+    let apps: [AppInfo]
+    @State private var text = ""
+    @State private var hovered: String?
+    @FocusState private var isSearching: Bool
+
+    private var found: [AppInfo] { Search.filter(apps, text) { $0.name } }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { model.closeList() } label: { Image(systemName: "chevron.left") }
+                .buttonStyle(.borderless)
+                .font(.system(size: 13, weight: .medium))
+                .accessibilityLabel("Back")
+            TextField("Search apps", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .focused($isSearching)
+                .onSubmit { if let first = found.first { model.add(first) } }
+                .onExitCommand { model.closeList() }
         }
-        return NSWorkspace.shared.icon(forFile: url.path)
+        .onAppear { isSearching = true }
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(found) { app in
+                    Button { model.add(app) } label: { row(app) }
+                        .buttonStyle(.plain)
+                        .onHover { hovered = $0 ? app.id : (hovered == app.id ? nil : hovered) }
+                }
+            }
+        }
+        .frame(height: 300)
+        .padding(.horizontal, -8)
+        .overlay { if found.isEmpty, !apps.isEmpty { Text("No such app").font(.callout).foregroundStyle(.secondary) } }
+        Button("Not in the list? Choose a file…") { model.chooseApp() }
+            .buttonStyle(.borderless)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    private func row(_ app: AppInfo) -> some View {
+        // Return takes the first result, so it is marked while searching.
+        let isMarked = hovered == app.id || (hovered == nil && !text.isEmpty && app == found.first)
+        return HStack(spacing: 8) {
+            Image(nsImage: AppList.icon(app.id, path: app.path)).resizable().frame(width: 20, height: 20).accessibilityHidden(true)
+            Text(app.name).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(isMarked ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
     }
 }

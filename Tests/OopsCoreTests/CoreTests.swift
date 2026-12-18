@@ -236,3 +236,24 @@ final class LayoutTests: XCTestCase {
         XCTAssertNil(Version("new"))
     }
 }
+
+final class SearchTests: XCTestCase {
+    private let apps = ["Google Chrome", "Telegram", "Warp", "Заметки", "Xcode"]
+    private func find(_ text: String) -> [String] { Search.filter(apps, text) { $0 } }
+
+    func testFindsByPartOfTheName() {
+        XCTAssertEqual(find("chr"), ["Google Chrome"])
+        XCTAssertEqual(find(" WARP "), ["Warp"])
+        XCTAssertEqual(find(""), apps)
+        XCTAssertEqual(find("photoshop"), [])
+    }
+
+    func testWordStartsComeFirst() {
+        XCTAssertEqual(Search.filter(["Telegram", "Grammar", "Big Gram"], "gram") { $0 }, ["Grammar", "Big Gram", "Telegram"])
+    }
+
+    func testFindsInTheWrongLayout() {
+        XCTAssertEqual(find("цфкз"), ["Warp"])
+        XCTAssertEqual(find("pfvtn"), ["Заметки"])
+    }
+}

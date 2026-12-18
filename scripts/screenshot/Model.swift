@@ -3,7 +3,6 @@ import AppKit
 import OopsCore
 
 @MainActor final class AppModel: ObservableObject {
-    struct AppInfo: Identifiable, Equatable { let id: String; let name: String }
     static var isEmpty = false
     let layouts = [Layout(id: "en", name: "ABC", language: "en"), Layout(id: "ru", name: "Russian", language: "ru")]
     @Published var rules = isEmpty ? [] : [
@@ -15,11 +14,14 @@ import OopsCore
     @Published var autoUpdate = true
     var message: String?
     var updateNote: String?
-    let canUpdate = false
     let front: AppInfo? = AppInfo(id: "dev.warp.Warp-Stable", name: "Warp")
     var currentLayout: Layout? { layouts[0] }
     var activeRule: Rule? { rules.first }
-    var suggestions: [AppInfo] { [] }
+    static var isPicking = false
+    /// Only apps that come with macOS, so the picture tells nothing about this Mac.
+    let choices: [AppInfo]? = isPicking ? AppList.installed().filter { $0.path?.hasPrefix("/System/") == true } : nil
+    func openList() {}
+    func closeList() {}
     func add(_ app: AppInfo) {}
     func chooseApp() {}
     func set(_ layout: String, for rule: Rule) {}

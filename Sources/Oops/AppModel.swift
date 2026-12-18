@@ -6,14 +6,14 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class AppModel: ObservableObject {
-    struct AppInfo: Identifiable, Equatable { let id: String; let name: String }
-
     @Published private(set) var rules: [Rule]
     @Published private(set) var layouts: [Layout] = []
     /// The app in front. Oops itself does not count.
     @Published private(set) var front: AppInfo?
     @Published private(set) var current: String?
     @Published var message: String?
+    /// The apps to choose from, while the list is open.
+    @Published private(set) var choices: [AppInfo]?
     @Published private(set) var updateNote: String?
     /// Open Oops at login.
     @Published var autoLaunch: Bool {
@@ -26,7 +26,6 @@ final class AppModel: ObservableObject {
             if autoUpdate, !oldValue { Task { await updater.check() } }
         }
     }
-    let canUpdate: Bool
 
     private let defaults: UserDefaults
     private let updater: Updater
@@ -42,7 +41,6 @@ final class AppModel: ObservableObject {
         autoLaunch = defaults.object(forKey: "autoLaunch") as? Bool ?? true
         autoUpdate = defaults.object(forKey: "autoUpdate") as? Bool ?? true
         func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
-        canUpdate = !info("OopsUpdateRepository").isEmpty
         updater = Updater(repository: info("OopsUpdateRepository"), team: info("OopsTeam"))
     }
 
@@ -71,11 +69,11 @@ final class AppModel: ObservableObject {
         activate(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
     }
 
-    @objc private func layoutChanged() { obey(keeper.layoutChanged(Keyboard.situation())) }
+    @objc private func layoutChanged() { obey(keeper.layoutChanged(situation())) }
 
     @objc private func layoutsChanged() {
         layouts = Keyboard.choices()
-        obey(keeper.rulesChanged(Rule.table(rules), Keyboard.situation()))
+        obey(keeper.rulesChanged(Rule.table(rules), situation()))
     }
 
     private func activate(_ app: NSRunningApplication?) {
@@ -83,7 +81,7 @@ final class AppModel: ObservableObject {
         let ignored = [Bundle.main.bundleIdentifier, "com.apple.loginwindow", "com.apple.SecurityAgent"]
         if let id = app?.bundleIdentifier, ignored.contains(id) { return }
         front = app.flatMap { app in app.bundleIdentifier.map { AppInfo(id: $0, name: app.localizedName ?? $0) } }
-        obey(keeper.activated(app?.bundleIdentifier, Keyboard.situation()))
+        obey(keeper.activated(app?.bundleIdentifier, situation()))
         keepChecking(atLeast: 0.6)
     }
 
@@ -93,7 +91,7 @@ final class AppModel: ObservableObject {
         case .wait: if follow == nil { keepChecking(atLeast: 0) }
         case .nothing: break
         }
-        current = Keyboard.situation().current
+        current = situation().current
     }
 
     /// Looks again for a moment after a change of app, because a late switch may still arrive, and for as long
@@ -107,7 +105,7 @@ final class AppModel: ObservableObject {
                 try? await Task.sleep(for: .seconds(pause))
                 guard !Task.isCancelled, let self else { return }
                 passed += pause
-                let action = self.keeper.check(Keyboard.situation())
+                let action = self.keeper.check(situation())
                 if action == .nothing, passed >= time { break }
                 self.obey(action)
             }
@@ -122,25 +120,49 @@ final class AppModel: ObservableObject {
     /// The rule that holds the layout right now.
     var activeRule: Rule? { rules.first { $0.app == front?.id && layouts.map(\.id).contains($0.layout) } }
 
-    /// Open apps without a rule, the one in front first.
-    var suggestions: [AppInfo] {
-        let open = NSWorkspace.shared.runningApplications
-            .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
-            .compactMap { app in app.bundleIdentifier.map { AppInfo(id: $0, name: app.localizedName ?? $0) } }
-            .filter { app in !rules.contains { $0.app == app.id } && !Keyboard.panelOnlyApps.contains(app.id) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        return open.filter { $0.id == front?.id } + open.filter { $0.id != front?.id }
+    /// Shows every app without a rule: the one in front, then the open ones, then the rest.
+    func openList() {
+        message = nil
+        choices = []
+        Task {
+            let installed = await Task.detached { AppList.installed() }.value
+            guard choices != nil else { return }
+            let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+            let open = Set(running.compactMap(\.bundleIdentifier))
+            let known = Set(installed.map(\.id))
+            let elsewhere = running.compactMap { $0.bundleURL }.compactMap { AppList.app(at: $0.path) }.filter { !known.contains($0.id) }
+            let hidden = Keyboard.panelOnlyApps.union(rules.map(\.app)).union([Bundle.main.bundleIdentifier ?? ""])
+            let all = (elsewhere + installed).filter { !hidden.contains($0.id) }
+            choices = all.filter { $0.id == front?.id }
+                + all.filter { $0.id != front?.id && open.contains($0.id) }
+                + all.filter { $0.id != front?.id && !open.contains($0.id) }
+        }
+    }
+
+    func closeList() {
+        guard choices != nil else { return }
+        choices = nil
+        obey(keeper.check(situation()))
+    }
+
+    /// While the user types in the search, Oops counts as a panel on top, so any layout is fine there.
+    private func situation() -> Keeper.Situation {
+        var situation = Keyboard.situation()
+        if choices != nil { situation.isPanelOpen = true }
+        return situation
     }
 
     /// Starts with the layout that is on now, if it is one Oops offers.
     func add(_ app: AppInfo) {
-        message = nil
+        closeList()
         guard let layout = currentLayout ?? layouts.first else { return }
         guard !rules.contains(where: { $0.app == app.id }) else { return }
         save(rules + [Rule(app: app.id, name: app.name, layout: layout.id)])
     }
 
+    /// For apps outside the usual folders.
     func chooseApp() {
+        closeList()
         let panel = NSOpenPanel()
         panel.title = "Choose an App"
         panel.prompt = "Add"
@@ -148,16 +170,15 @@ final class AppModel: ObservableObject {
         panel.directoryURL = URL(filePath: "/Applications")
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
-        guard let id = Bundle(url: url)?.bundleIdentifier else {
-            message = "\(name) has no identifier, so Oops cannot recognise it."
+        guard let app = AppList.app(at: url.path) else {
+            message = "This app has no identifier, so Oops cannot recognise it."
             return
         }
-        if Keyboard.panelOnlyApps.contains(id) {
-            message = "\(name) opens on top of other apps and macOS does not announce it, so it cannot have its own layout yet."
+        if Keyboard.panelOnlyApps.contains(app.id) {
+            message = "\(app.name) opens on top of other apps and macOS does not announce it, so it cannot have its own layout yet."
             return
         }
-        add(AppInfo(id: id, name: name))
+        add(app)
     }
 
     func set(_ layout: String, for rule: Rule) {
@@ -169,7 +190,7 @@ final class AppModel: ObservableObject {
     private func save(_ new: [Rule]) {
         rules = new
         defaults.set(try? JSONEncoder().encode(new), forKey: "rules")
-        obey(keeper.rulesChanged(Rule.table(new), Keyboard.situation()))
+        obey(keeper.rulesChanged(Rule.table(new), situation()))
     }
 
     private func updateLoginItem() {
