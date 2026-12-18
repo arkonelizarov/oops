@@ -39,6 +39,9 @@ final class OopsApp: NSObject, NSApplicationDelegate {
         if !isQuiet { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [window] in window.open() } }
     }
 
+    /// The renamed version can read only what is saved, not this app's login item.
+    func applicationWillTerminate(_ notification: Notification) { model.readAutoLaunch() }
+
     /// Opened again from Finder or Spotlight.
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
         window.open()

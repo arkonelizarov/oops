@@ -51,18 +51,13 @@ final class AppModel: ObservableObject {
             // Only once. After that the user decides, here or in System Settings.
             setAutoLaunch(true)
         } else {
-            readAutoLaunch()
+            takeLoginBack()
         }
         defaults.set(true, forKey: "updatesQuietly")
         updater.onNote = { [weak self] in self?.updateNote = $0 }
-        // For macOS the renamed copy is another app, so this one takes its login item away. The new copy reads
-        // `autoLaunch` and adds its own.
         updater.onRename = { [weak self] isStarting in
             guard let self else { return }
-            if isStarting { readAutoLaunch() }
-            guard autoLaunch else { return }
-            let problem = AutoLaunch.set(!isStarting, MainApp(), app: "Oops")
-            if let problem { NSLog("Oops, while changing its name: %@", problem) }
+            if isStarting { Handover.leave(MainApp(), defaults) } else { takeLoginBack() }
         }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false },
                       mayRestart: mayRestart)
@@ -219,6 +214,7 @@ final class AppModel: ObservableObject {
 
     func setAutoLaunch(_ on: Bool) {
         defaults.set(on, forKey: "autoLaunch")
+        defaults.removeObject(forKey: "leftLogin")
         message = AutoLaunch.set(on, MainApp(), app: "Oops")
         readAutoLaunch()
     }
@@ -226,8 +222,14 @@ final class AppModel: ObservableObject {
     func readAutoLaunch() {
         let isOn = MainApp().state == .on
         // So the renamed copy does not turn on what was turned off in System Settings.
-        defaults.set(isOn, forKey: "autoLaunch")
+        if !Handover.isUnderWay(defaults) { defaults.set(isOn, forKey: "autoLaunch") }
         if autoLaunch != isOn { autoLaunch = isOn }
+    }
+
+    /// After a handover to a renamed copy that did not happen.
+    private func takeLoginBack() {
+        if let problem = Handover.takeBack(MainApp(), defaults, app: "Oops") { message = problem }
+        readAutoLaunch()
     }
 
     private struct MainApp: LoginItem {

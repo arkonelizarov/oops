@@ -324,16 +324,26 @@ final class RecommendedTests: XCTestCase {
     func testNoAppIsListedTwice() { XCTAssertEqual(Set(Recommended.apps).count, Recommended.apps.count) }
 }
 
-final class AutoLaunchTests: XCTestCase {
-    private final class FakeItem: LoginItem {
-        var state: LoginItemState
-        /// What macOS makes of `turnOn`, and whether it reports an error.
-        var answer = LoginItemState.on, fails = false, calls = 0
-        init(_ state: LoginItemState) { self.state = state }
-        func turnOn() throws { calls += 1; state = answer; if fails { throw OopsError("No") } }
-        func turnOff() throws { calls += 1; if fails { throw OopsError("No") }; state = .off }
-    }
+private final class FakeStore: SettingsStore {
+    var values: [String: Any]
+    /// A key that cannot be written.
+    var broken: String?
+    init(_ values: [String: Any] = [:]) { self.values = values }
+    func object(forKey key: String) -> Any? { values[key] }
+    func set(_ value: Any?, forKey key: String) { if key != broken { values[key] = value } }
+    func removeObject(forKey key: String) { values[key] = nil }
+}
 
+private final class FakeItem: LoginItem {
+    var state: LoginItemState
+    /// What macOS makes of `turnOn`, and whether it reports an error.
+    var answer = LoginItemState.on, fails = false, calls = 0
+    init(_ state: LoginItemState) { self.state = state }
+    func turnOn() throws { calls += 1; state = answer; if fails { throw OopsError("No") } }
+    func turnOff() throws { calls += 1; if fails { throw OopsError("No") }; state = .off }
+}
+
+final class AutoLaunchTests: XCTestCase {
     func testTurnsOnAndOff() {
         let item = FakeItem(.off)
         XCTAssertNil(AutoLaunch.set(true, item, app: "Oops"))
@@ -362,6 +372,37 @@ final class AutoLaunchTests: XCTestCase {
         off.fails = true
         XCTAssertEqual(AutoLaunch.set(true, off, app: "Oops"), "Could not change Auto-launch.")
         XCTAssertEqual(AutoLaunch.set(false, on, app: "Oops"), "Could not change Auto-launch.")
+    }
+}
+
+final class HandoverTests: XCTestCase {
+    func testLeavesAndSaysWhatItWas() {
+        for (state, wasOn) in [(LoginItemState.on, true), (.needsApproval, false), (.off, false)] {
+            let item = FakeItem(state), store = FakeStore()
+            Handover.leave(item, store)
+            XCTAssertEqual(item.state, .off)
+            XCTAssertEqual(store.values["autoLaunch"] as? Bool, wasOn)
+            XCTAssertEqual(Handover.isUnderWay(store), wasOn)
+        }
+    }
+
+    func testComesBackIfTheAppWasNotReplaced() {
+        let item = FakeItem(.on), store = FakeStore()
+        Handover.leave(item, store)
+        XCTAssertNil(Handover.takeBack(item, store, app: "Oops"))
+        XCTAssertEqual(item.state, .on)
+        XCTAssertFalse(Handover.isUnderWay(store))
+    }
+
+    func testNeverTurnsOnWhatWasOff() {
+        for state in [LoginItemState.off, .needsApproval] {
+            let item = FakeItem(state), store = FakeStore()
+            XCTAssertNil(Handover.takeBack(item, store, app: "Oops"))
+            XCTAssertEqual(item.calls, 0)
+            Handover.leave(item, store)
+            XCTAssertNil(Handover.takeBack(item, store, app: "Oops"))
+            XCTAssertEqual(item.state, .off)
+        }
     }
 }
 
