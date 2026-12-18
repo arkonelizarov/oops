@@ -22,6 +22,8 @@ final class OopsApp: NSObject, NSApplicationDelegate {
             defer { model.closeList() }
             return model.choices != nil
         }
+        // Auto-launch may have been changed in System Settings meanwhile.
+        window.onOpen = { [model] in model.readAutoLaunch() }
         window.onClose = { [model] in
             model.closeList()
             model.message = nil

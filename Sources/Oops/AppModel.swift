@@ -15,10 +15,8 @@ final class AppModel: ObservableObject {
     /// The apps to choose from, while the list is open.
     @Published private(set) var choices: [AppInfo]?
     @Published private(set) var updateNote: String?
-    /// Open Oops at login.
-    @Published var autoLaunch: Bool {
-        didSet { defaults.set(autoLaunch, forKey: "autoLaunch"); updateLoginItem() }
-    }
+    /// Oops opens at login. Always what macOS says, because it can also be changed in System Settings.
+    @Published private(set) var autoLaunch = false
     /// Install new versions by itself. Turning it on checks at once.
     @Published var autoUpdate: Bool {
         didSet {
@@ -38,7 +36,6 @@ final class AppModel: ObservableObject {
         let saved = defaults.data(forKey: "rules").flatMap { try? JSONDecoder().decode([Rule].self, from: $0) } ?? []
         rules = saved
         keeper = Keeper(rules: Rule.table(saved), free: defaults.string(forKey: "free"))
-        autoLaunch = defaults.object(forKey: "autoLaunch") as? Bool ?? true
         autoUpdate = defaults.object(forKey: "autoUpdate") as? Bool ?? true
         func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
         updater = Updater(repository: info("OopsUpdateRepository"), team: info("OopsTeam"))
@@ -47,10 +44,10 @@ final class AppModel: ObservableObject {
     /// `mayRestart` says whether an update would disturb nobody.
     func start(mayRestart: @escaping @MainActor () -> Bool) {
         if defaults.object(forKey: "autoLaunch") == nil {
-            autoLaunch = true
+            // Only once. After that the user decides, here or in System Settings.
+            setAutoLaunch(true)
         } else {
-            // It may have been turned off in System Settings. That choice counts.
-            autoLaunch = SMAppService.mainApp.status == .enabled
+            readAutoLaunch()
         }
         updater.onNote = { [weak self] in self?.updateNote = $0 }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false },
@@ -204,17 +201,36 @@ final class AppModel: ObservableObject {
         obey(keeper.rulesChanged(Rule.table(new), situation()))
     }
 
-    private func updateLoginItem() {
-        let service = SMAppService.mainApp
-        do {
-            if autoLaunch, service.status != .enabled { try service.register() }
-            if !autoLaunch, service.status == .enabled { try service.unregister() }
-        } catch {
-            NSLog("Oops could not change the login item: %@", error.localizedDescription)
-            message = "Could not change Auto-launch"
+    // MARK: - Auto-launch
+
+    func setAutoLaunch(_ on: Bool) {
+        defaults.set(on, forKey: "autoLaunch")
+        message = AutoLaunch.set(on, MainApp(), app: "Oops")
+        readAutoLaunch()
+    }
+
+    func readAutoLaunch() {
+        let isOn = MainApp().state == .on
+        if autoLaunch != isOn { autoLaunch = isOn }
+    }
+
+    private struct MainApp: LoginItem {
+        var state: LoginItemState {
+            switch SMAppService.mainApp.status {
+            case .enabled: .on
+            case .requiresApproval: .needsApproval
+            default: .off
+            }
         }
-        if service.status == .requiresApproval, autoLaunch { message = "Allow Oops in System Settings → Login Items" }
-        // The icon shows what is true.
-        if autoLaunch != (service.status == .enabled) { autoLaunch = service.status == .enabled }
+
+        func turnOn() throws { try logged { try SMAppService.mainApp.register() } }
+        func turnOff() throws { try logged { try SMAppService.mainApp.unregister() } }
+
+        private func logged(_ change: () throws -> Void) throws {
+            do { try change() } catch {
+                NSLog("Oops could not change the login item: %@", error.localizedDescription)
+                throw error
+            }
+        }
     }
 }

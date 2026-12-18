@@ -323,6 +323,47 @@ final class RecommendedTests: XCTestCase {
     func testNoAppIsListedTwice() { XCTAssertEqual(Set(Recommended.apps).count, Recommended.apps.count) }
 }
 
+final class AutoLaunchTests: XCTestCase {
+    private final class FakeItem: LoginItem {
+        var state: LoginItemState
+        /// What macOS makes of `turnOn`, and whether it reports an error.
+        var answer = LoginItemState.on, fails = false, calls = 0
+        init(_ state: LoginItemState) { self.state = state }
+        func turnOn() throws { calls += 1; state = answer; if fails { throw OopsError("No") } }
+        func turnOff() throws { calls += 1; if fails { throw OopsError("No") }; state = .off }
+    }
+
+    func testTurnsOnAndOff() {
+        let item = FakeItem(.off)
+        XCTAssertNil(AutoLaunch.set(true, item, app: "Oops"))
+        XCTAssertEqual(item.state, .on)
+        XCTAssertNil(AutoLaunch.set(true, item, app: "Oops"))
+        XCTAssertNil(AutoLaunch.set(false, item, app: "Oops"))
+        XCTAssertEqual(item.state, .off)
+        XCTAssertNil(AutoLaunch.set(false, item, app: "Oops"))
+        XCTAssertEqual(item.calls, 2)
+    }
+
+    func testSaysWhereToAllowIt() {
+        for fails in [false, true] {
+            let item = FakeItem(.needsApproval)
+            item.answer = .needsApproval
+            item.fails = fails
+            XCTAssertEqual(AutoLaunch.set(true, item, app: "Oops"), "Allow Oops in System Settings → General → Login Items.")
+        }
+    }
+
+    func testSaysWhenMacOSRefuses() {
+        let off = FakeItem(.off), on = FakeItem(.on)
+        off.answer = .off
+        on.fails = true
+        XCTAssertEqual(AutoLaunch.set(true, off, app: "Oops"), "Could not change Auto-launch.")
+        off.fails = true
+        XCTAssertEqual(AutoLaunch.set(true, off, app: "Oops"), "Could not change Auto-launch.")
+        XCTAssertEqual(AutoLaunch.set(false, on, app: "Oops"), "Could not change Auto-launch.")
+    }
+}
+
 final class IdleTests: XCTestCase {
     func testAnUpdateWaitsForTheWindow() {
         XCTAssertTrue(Idle.mayRestart(isWindowOpen: false, untouched: 0, isAsking: false))

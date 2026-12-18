@@ -14,7 +14,7 @@ import OopsCore
     ]
     @Published var autoLaunch = !isOff
     @Published var autoUpdate = !isOff
-    var message: String?
+    @Published var message = CommandLine.arguments.contains("message") ? "Allow Oops in System Settings → General → Login Items." : nil
     var updateNote: String?
     let front: AppInfo? = AppInfo(id: "com.apple.Terminal", name: "Terminal")
     var currentLayout: Layout? { layouts[0] }
@@ -26,6 +26,7 @@ import OopsCore
         let (recommended, others) = Recommended.split(apps) { $0.id }
         return recommended + others
     }() : nil
+    func setAutoLaunch(_ on: Bool) {}
     func openList() {}
     func closeList() {}
     func add(_ app: AppInfo) {}
