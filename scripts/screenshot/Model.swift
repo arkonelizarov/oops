@@ -20,8 +20,12 @@ import OopsCore
     var currentLayout: Layout? { layouts[0] }
     var activeRule: Rule? { rules.first }
     static var isPicking = false
-    /// Only apps that come with macOS, so the picture tells nothing about this Mac.
-    let choices: [AppInfo]? = isPicking ? AppList.installed().filter { $0.path?.hasPrefix("/System/") == true } : nil
+    /// Only apps that come with macOS and the examples above, so the picture tells nothing about this Mac.
+    let choices: [AppInfo]? = isPicking ? {
+        let apps = AppList.installed().filter { $0.path?.hasPrefix("/System/") == true || ["dev.warp.Warp-Stable", "com.apple.dt.Xcode"].contains($0.id) }
+        let (recommended, others) = Recommended.split(apps) { $0.id }
+        return recommended + others
+    }() : nil
     func openList() {}
     func closeList() {}
     func add(_ app: AppInfo) {}

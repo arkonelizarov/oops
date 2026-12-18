@@ -190,19 +190,17 @@ private struct AppPicker: View {
     @State private var hovered: String?
     /// Chosen with the arrow keys; otherwise Return takes the first one.
     @State private var chosen: String?
-    @FocusState private var isSearching: Bool
 
     private var found: [AppInfo] { Search.filter(apps, text) { $0.name } }
     private var next: AppInfo? { found.first { $0.id == chosen } ?? found.first }
 
-    private func move(_ step: Int, _ scroll: ScrollViewProxy) -> KeyPress.Result {
+    private func move(_ step: Int, _ scroll: ScrollViewProxy) {
         let found = found
-        guard !found.isEmpty else { return .ignored }
+        guard !found.isEmpty else { return }
         let index = found.firstIndex { $0.id == chosen } ?? (text.isEmpty ? -1 : 0)
         chosen = found[min(max(index + step, 0), found.count - 1)].id
         hovered = nil
         scroll.scrollTo(chosen)
-        return .handled
     }
 
     var body: some View {
@@ -215,24 +213,19 @@ private struct AppPicker: View {
                 .buttonStyle(.borderless)
                 .font(.system(size: 13, weight: .medium))
                 .accessibilityLabel("Back")
-            TextField("Search apps", text: $text)
-                .textFieldStyle(.roundedBorder)
-                .focused($isSearching)
-                .onSubmit { if let next { model.add(next) } }
+            SearchField(text: $text, move: { move($0, scroll) }, submit: { if let next { model.add(next) } }, cancel: { model.closeList() })
                 .onChange(of: text) { chosen = nil }
-                .onKeyPress(.downArrow) { move(1, scroll) }
-                .onKeyPress(.upArrow) { move(-1, scroll) }
-                .onExitCommand { model.closeList() }
         }
-        .onAppear { isSearching = true }
         ScrollView {
             LazyVStack(spacing: 0) {
-                ForEach(found) { app in
-                    Button { model.add(app) } label: { row(app) }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isNext(app) ? .isSelected : [])
-                        .onHover { hovered = $0 ? app.id : (hovered == app.id ? nil : hovered) }
+                // The search looks through all apps at once, without headings.
+                let parts = text.isEmpty ? Recommended.split(found) { $0.id } : (recommended: [], others: found)
+                if !parts.recommended.isEmpty {
+                    heading("Recommended")
+                    rows(parts.recommended)
+                    if !parts.others.isEmpty { heading("All apps").padding(.top, 8) }
                 }
+                rows(parts.others)
             }
         }
         .frame(height: 300)
@@ -242,6 +235,25 @@ private struct AppPicker: View {
             .buttonStyle(.borderless)
             .font(.caption)
             .foregroundStyle(.secondary)
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func rows(_ apps: [AppInfo]) -> some View {
+        ForEach(apps) { app in
+            Button { model.add(app) } label: { row(app) }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isNext(app) ? .isSelected : [])
+                .onHover { hovered = $0 ? app.id : (hovered == app.id ? nil : hovered) }
+        }
     }
 
     /// What Return adds is marked once the search or the arrow keys are used.

@@ -295,6 +295,34 @@ final class SearchTests: XCTestCase {
     }
 }
 
+final class RecommendedTests: XCTestCase {
+    func testTerminalsAndEditorsComeFirst() {
+        let (recommended, others) = Recommended.split(["com.apple.Notes", "com.apple.dt.Xcode", "com.apple.Safari", "dev.warp.Warp-Stable", "com.apple.Terminal"]) { $0 }
+        XCTAssertEqual(recommended, ["com.apple.Terminal", "dev.warp.Warp-Stable", "com.apple.dt.Xcode"])
+        XCTAssertEqual(others, ["com.apple.Notes", "com.apple.Safari"])
+    }
+
+    func testNothingToRecommend() {
+        let (recommended, others) = Recommended.split(["com.apple.Notes"]) { $0 }
+        XCTAssertEqual(recommended, [])
+        XCTAssertEqual(others, ["com.apple.Notes"])
+    }
+
+    func testRecommendedAppsStartInEnglish() {
+        let ru = Layout(id: "ru", name: "Russian", language: "ru")
+        let us = Layout(id: "us", name: "U.S.", language: "en"), abc = Layout(id: "abc", name: "ABC", language: "en")
+        func start(_ app: String, _ current: Layout?, _ layouts: [Layout]) -> Layout? { Recommended.layout(for: app, current: current, from: layouts) }
+        XCTAssertEqual(start("com.apple.Terminal", ru, [ru, us, abc]), us)
+        XCTAssertEqual(start("com.apple.Terminal", abc, [ru, us, abc]), abc)
+        XCTAssertEqual(start("com.apple.Terminal", nil, [ru, us]), us)
+        XCTAssertEqual(start("com.apple.Terminal", ru, [ru]), ru)
+        XCTAssertEqual(start("com.apple.Notes", ru, [us, ru]), ru)
+        XCTAssertNil(start("com.apple.Terminal", nil, []))
+    }
+
+    func testNoAppIsListedTwice() { XCTAssertEqual(Set(Recommended.apps).count, Recommended.apps.count) }
+}
+
 final class ReleaseTests: XCTestCase {
     private func release(tag: String = "v0.2.0", name: String = "Oops.zip", size: Int = 900_000,
                          url: String = "https://github.com/a/b/Oops.zip") throws -> Release {
