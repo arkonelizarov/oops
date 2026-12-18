@@ -4,9 +4,9 @@
 
 # Oops
 
-**Lock a keyboard language to any app, for the Mac.**
+**Some apps only need English.**
 
-Terminal is always in English. You never think about it again.
+Like Terminal. Lock it to English, and every time you switch to it, just start typing.
 
 ### [Download for Mac](https://github.com/arkonelizarov/oops/releases/latest/download/Oops.zip)
 
@@ -14,15 +14,17 @@ Terminal is always in English. You never think about it again.
 
 </div>
 
-Oops is a free, open-source Mac app that locks a keyboard language, English or Russian, to the apps you choose, so it never
-changes there. It lives in the menu bar and is made for people who type in both languages.
+Oops is a free, open-source Mac app that locks a keyboard language, English or Russian, to the apps you choose. It lives in
+the menu bar and is made for people who type in both languages.
 
 ## What it does
 
-- **One language, always.** Lock Terminal to English, and it is in English every time you open it.
-- **It never changes.** Switch by accident, and Oops switches it right back.
-- **Other apps stay free.** Where nothing is locked, you switch languages as usual.
-- **See it at a glance.** The lock in the menu bar shows the language. It is closed while Oops holds it.
+You never need Russian in Terminal, so Oops keeps it in English. Come straight from a Russian chat, and you are already typing
+in English.
+
+Press the language key by accident, and Oops switches it right back. In all other apps you switch as usual.
+
+The lock in the menu bar shows the language. It is closed while Oops holds it.
 
 One small window in the menu bar, and no permissions to give.
 
