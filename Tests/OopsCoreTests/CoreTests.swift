@@ -1,3 +1,4 @@
+import Security
 import XCTest
 @testable import OopsCore
 
@@ -361,6 +362,28 @@ final class AutoLaunchTests: XCTestCase {
         off.fails = true
         XCTAssertEqual(AutoLaunch.set(true, off, app: "Oops"), "Could not change Auto-launch.")
         XCTAssertEqual(AutoLaunch.set(false, on, app: "Oops"), "Could not change Auto-launch.")
+    }
+}
+
+final class SignatureTests: XCTestCase {
+    func testAcceptsExactlyTheseNames() {
+        let text = Signature.requirement(identifiers: ["com.example.old", "com.example.new"], team: "ABCDE12345")
+        var requirement: SecRequirement?
+        XCTAssertEqual(SecRequirementCreateWithString(text as CFString, [], &requirement), errSecSuccess)
+        // Without the brackets, the first name alone would be enough and nothing else would be checked.
+        XCTAssertTrue(text.contains("and (identifier \"com.example.old\" or identifier \"com.example.new\") and"))
+        for part in ["anchor apple generic", "subject.OU] = \"ABCDE12345\"", "1.2.840.113635.100.6.2.6", "notarized"] { XCTAssertTrue(text.contains(part)) }
+    }
+
+    func testAnotherAppFromAppleIsRefused() throws {
+        var code: SecStaticCode?, requirement: SecRequirement?
+        let app = URL(filePath: "/System/Applications/Calculator.app")
+        XCTAssertEqual(SecStaticCodeCreateWithPath(app as CFURL, [], &code), errSecSuccess)
+        for names in [["com.example.old", "com.example.new"], ["com.apple.calculator", "com.example.new"]] {
+            let text = Signature.requirement(identifiers: names, team: "ABCDE12345")
+            XCTAssertEqual(SecRequirementCreateWithString(text as CFString, [], &requirement), errSecSuccess)
+            XCTAssertNotEqual(SecStaticCodeCheckValidity(try XCTUnwrap(code), [], requirement), errSecSuccess)
+        }
     }
 }
 
