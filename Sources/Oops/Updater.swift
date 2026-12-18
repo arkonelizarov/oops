@@ -84,18 +84,24 @@ final class Updater {
         // Otherwise an answer up to a minute old may come from the cache.
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        return try Release(json: try await fetch(request, limit: 1_000_000))
+    }
+
+    nonisolated private func fetch(_ request: URLRequest, limit: Int) async throws -> Data {
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        // Leaving early, for any reason, also ends the download.
+        defer { bytes.task.cancel() }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw OopsError("GitHub did not answer.") }
-        return try Release(json: data)
+        return try await Data(bytes, limit: limit)
     }
 
     /// Off the main thread, like `verify`: both take a while.
     nonisolated private func download(_ release: Release, to folder: URL) async throws -> URL {
-        let (file, response) = try await URLSession.shared.download(from: release.zip)
-        defer { try? FileManager.default.removeItem(at: file) }
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == release.size else { throw OopsError("The download failed.") }
+        let zip = try await fetch(URLRequest(url: release.zip), limit: release.size)
+        guard zip.count == release.size else { throw OopsError("The download failed.") }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: "Oops.zip")
+        try zip.write(to: file)
         let unzip = Process()
         unzip.executableURL = URL(filePath: "/usr/bin/ditto")
         unzip.arguments = ["-x", "-k", file.path, folder.path]
