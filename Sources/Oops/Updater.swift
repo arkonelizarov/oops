@@ -13,7 +13,12 @@ final class Updater {
     /// Tells the new copy that an update opened it, not a person.
     static let quietly = "--quietly"
     /// Keeps no cache or cookies on the Mac.
-    private let session = URLSession(configuration: .ephemeral)
+    private let session: URLSession = {
+        let settings = URLSessionConfiguration.ephemeral
+        // A download that crawls must not hold up the next check for days.
+        settings.timeoutIntervalForResource = 600
+        return URLSession(configuration: settings)
+    }()
     private var isRunning = false
     private var clearing: Task<Void, Never>?
     private var isEnabled: @MainActor () -> Bool = { false }
