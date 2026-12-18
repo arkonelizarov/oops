@@ -29,7 +29,7 @@ final class OopsApp: NSObject, NSApplicationDelegate {
         // Both tell about a change just before it happens.
         model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.moveLogo() }.store(in: &watching)
         motion.$pose.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.showLogo() }.store(in: &watching)
-        model.start()
+        model.start(mayRestart: { [window] in window.mayRestart })
         moveLogo()
         showLogo()
     }

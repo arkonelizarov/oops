@@ -22,4 +22,5 @@ You need Xcode and `brew install xcodegen`. Put your team and bundle ID into `Co
 - **Raycast, Spotlight, Alfred, 1Password Quick Access** open on top without becoming the active app. While one is open,
   Oops does not undo a switch. They cannot have a rule of their own.
 - **"Automatically switch to a document's input source":** rules still win. In other apps, macOS restores the layout, not Oops.
+- **Updates** are downloaded at once and replace the app when its window is closed or has not been touched for five minutes.
 - If something else keeps changing the layout, Oops corrects it at most five times a second.

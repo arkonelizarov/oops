@@ -13,7 +13,7 @@ final class Updater {
     private var isRunning = false
     private var clearing: Task<Void, Never>?
     private var isEnabled: @MainActor () -> Bool = { false }
-    private var canRestart: @MainActor () -> Bool = { false }
+    private var mayRestart: @MainActor () -> Bool = { false }
     /// What the updater is doing, in a few words, or nil when there is nothing to say.
     var onNote: (String?) -> Void = { _ in }
 
@@ -23,9 +23,9 @@ final class Updater {
     }
 
     /// Checks a minute after launch and then every hour, while `isEnabled` says so.
-    func start(isEnabled: @escaping @MainActor () -> Bool, canRestart: @escaping @MainActor () -> Bool) {
+    func start(isEnabled: @escaping @MainActor () -> Bool, mayRestart: @escaping @MainActor () -> Bool) {
         self.isEnabled = isEnabled
-        self.canRestart = canRestart
+        self.mayRestart = mayRestart
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(60))
             while let self {
@@ -55,8 +55,8 @@ final class Updater {
                 onNote("Updating to \(release.version)…")
                 let app = try await download(release, to: folder)
                 try await verify(app, version: release.version)
-                // Not while the window is open, and not if auto-update was turned off meanwhile.
-                while isEnabled(), !canRestart() { try await Task.sleep(for: .seconds(1)) }
+                // Not while someone uses the window, and not if auto-update was turned off meanwhile.
+                while isEnabled(), !mayRestart() { try await Task.sleep(for: .seconds(1)) }
                 if isEnabled() {
                     // Once more, because the wait may have been long.
                     try await verify(app, version: release.version)
@@ -67,10 +67,9 @@ final class Updater {
             }
             onNote("Up to date · \(current)")
         } catch {
-            // Tried again at the next check; nothing the user must do. The note stays until then.
+            // Tried again at the next check; nothing the user must do.
             NSLog("Oops update failed: %@", error.localizedDescription)
             onNote("Could not update")
-            return
         }
         // The result stays for a moment; a new check does not have to wait for it.
         clearing = Task { [weak self] in
@@ -81,13 +80,15 @@ final class Updater {
 
     private func latestRelease() async throws -> Release {
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!)
-        // Otherwise an answer up to a minute old may come from the cache.
-        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         return try Release(json: try await fetch(request, limit: 1_000_000))
     }
 
     nonisolated private func fetch(_ request: URLRequest, limit: Int) async throws -> Data {
+        var request = request
+        // Otherwise an answer up to a minute old may come from the cache.
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.httpShouldHandleCookies = false
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
         // Leaving early, for any reason, also ends the download.
         defer { bytes.task.cancel() }
