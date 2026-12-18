@@ -1,12 +1,12 @@
 import OopsCore
 import SwiftUI
 
-enum FooterIcon { case launch, update, quit }
+enum FooterItem { case launch, update, quit }
 
 struct PanelView: View {
     @ObservedObject var model: AppModel
     /// The footer icon under the pointer.
-    @State var hovered: FooterIcon?
+    @State var hovered: FooterItem?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -79,19 +79,33 @@ struct PanelView: View {
                 .help("Add an app")
                 .accessibilityLabel("Add an app")
             Spacer().overlay(alignment: .trailing) { tip }
-            IconToggle(isOn: $model.autoLaunch, icon: "play.circle", name: "Auto-launch")
-                .onHover { hover(.launch, $0) }
-            IconToggle(isOn: $model.autoUpdate, icon: "checkmark.icloud", name: "Auto-update")
-                .accessibilityHint([model.updateNote, "Version \(version)"].compactMap { $0 }.joined(separator: ". "))
-                .onHover { hover(.update, $0) }
-            Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .onHover { hover(.quit, $0) }
-                .accessibilityLabel("Quit Oops")
+            // 16 points between the icons: each has 5 more on every side to click.
+            HStack(spacing: 6) {
+                button(.launch, model.autoLaunch ? .launchOn : .launchOff, isOn: model.autoLaunch) { model.autoLaunch.toggle() }
+                    .accessibilityLabel("Auto-launch")
+                    .accessibilityValue(model.autoLaunch ? "On" : "Off")
+                button(.update, model.autoUpdate ? .updateOn : .updateOff, isOn: model.autoUpdate) { model.autoUpdate.toggle() }
+                    .accessibilityLabel("Auto-update")
+                    .accessibilityValue(model.autoUpdate ? "On" : "Off")
+                    .accessibilityHint([model.updateNote, "Version \(version)"].compactMap { $0 }.joined(separator: ". "))
+                button(.quit, .quit) { NSApp.terminate(nil) }
+                    .accessibilityLabel("Quit Oops")
+            }
+            // The space to click around the icons takes no room in the window.
+            .padding(.horizontal, -5)
+            .padding(.vertical, -6.5)
         }
         .font(.system(size: 13, weight: .medium))
         .onDisappear { hovered = nil }
+    }
+
+    private func button(_ item: FooterItem, _ icon: FooterIcon, isOn: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            icon.image.frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isOn ? Color.accentColor : .primary.opacity(hovered == item ? 1 : 0.68))
+        .onHover { hover(item, $0) }
     }
 
     /// Shown at once, unlike the system tooltip, which waits. It uses the free space next to the icons, so it covers nothing.
@@ -114,29 +128,14 @@ struct PanelView: View {
         switch hovered {
         case .launch: "Auto-launch \(model.autoLaunch ? "on" : "off")"
         case .update where model.autoUpdate && model.updateNote != nil: model.updateNote
-        case .update: "Auto-update \(model.autoUpdate ? "on" : "off") · \(version)"
+        case .update: "Auto-update \(model.autoUpdate ? "on" : "off"), \(version)"
         case .quit: "Quit"
         case nil: nil
         }
     }
 
-    private func hover(_ icon: FooterIcon, _ inside: Bool) {
+    private func hover(_ icon: FooterItem, _ inside: Bool) {
         if inside { hovered = icon } else if hovered == icon { hovered = nil }
-    }
-}
-
-/// A small icon that is tinted when on.
-private struct IconToggle: View {
-    @Binding var isOn: Bool
-    let icon: String
-    let name: String
-
-    var body: some View {
-        Button { isOn.toggle() } label: { Image(systemName: icon) }
-            .buttonStyle(.borderless)
-            .foregroundStyle(isOn ? Color.accentColor : .secondary.opacity(0.6))
-            .accessibilityLabel(name)
-            .accessibilityValue(isOn ? "On" : "Off")
     }
 }
 

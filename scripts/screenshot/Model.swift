@@ -4,6 +4,7 @@ import OopsCore
 
 @MainActor final class AppModel: ObservableObject {
     static var isEmpty = false
+    static var isOff = false
     let layouts = [Layout(id: "en", name: "ABC", language: "en"), Layout(id: "ru", name: "Russian", language: "ru")]
     @Published var rules = isEmpty ? [] : [
         Rule(app: "com.apple.Terminal", name: "Terminal", layout: "en"),
@@ -11,8 +12,8 @@ import OopsCore
         Rule(app: "com.apple.dt.Xcode", name: "Xcode", layout: "en"),
         Rule(app: "com.apple.Notes", name: "Notes", layout: "ru"),
     ]
-    @Published var autoLaunch = true
-    @Published var autoUpdate = true
+    @Published var autoLaunch = !isOff
+    @Published var autoUpdate = !isOff
     var message: String?
     var updateNote: String?
     let front: AppInfo? = AppInfo(id: "com.apple.Terminal", name: "Terminal")
