@@ -28,6 +28,9 @@ One small window in the menu bar, and no permissions to give.
 
 Oops needs a Mac with Apple silicon and macOS 14 or later.
 
+To remove it, turn off Auto-launch, quit Oops and move it to the Trash. Only a small file with your rules stays in
+`~/Library/Preferences`.
+
 ---
 
 <sub>[For developers](docs/DEVELOPMENT.md) · [MIT License](LICENSE)</sub>

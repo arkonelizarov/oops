@@ -3,5 +3,5 @@
 //   OOPS_BUNDLE_ID = com.example.oops
 OOPS_BUNDLE_ID = com.example.oops
 // GitHub repository to install updates from; empty turns updates off.
-OOPS_UPDATE_REPOSITORY =
+OOPS_UPDATE_REPOSITORY = arkonelizarov/oops
 #include? "Local.xcconfig"

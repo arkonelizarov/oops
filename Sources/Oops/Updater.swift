@@ -42,23 +42,35 @@ final class Updater {
         defer { isRunning = false }
         clearing?.cancel()
         onNote("Checking…")
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Oops-update-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
         do {
             let release = try await latestRelease()
             if current < release.version {
+                // Also when macOS runs a fresh download from a read-only place.
+                guard FileManager.default.isWritableFile(atPath: Bundle.main.bundleURL.deletingLastPathComponent().path) else {
+                    onNote("Move Oops to Applications to update")
+                    return
+                }
                 onNote("Updating to \(release.version)…")
-                let app = try await download(release)
-                try verify(app, version: release.version)
+                let app = try await download(release, to: folder)
+                try await verify(app, version: release.version)
                 // Not while the window is open, and not if auto-update was turned off meanwhile.
                 while isEnabled(), !canRestart() { try await Task.sleep(for: .seconds(1)) }
-                if isEnabled() { try install(app) } else { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+                if isEnabled() {
+                    // Once more, because the wait may have been long.
+                    try await verify(app, version: release.version)
+                    try install(app)
+                }
                 onNote(nil)
                 return
             }
             onNote("Up to date · \(current)")
         } catch {
-            // Tried again at the next check; nothing the user must do.
+            // Tried again at the next check; nothing the user must do. The note stays until then.
             NSLog("Oops update failed: %@", error.localizedDescription)
             onNote("Could not update")
+            return
         }
         // The result stays for a moment; a new check does not have to wait for it.
         clearing = Task { [weak self] in
@@ -67,8 +79,6 @@ final class Updater {
         }
     }
 
-    private struct Release { let version: Version; let zip: URL }
-
     private func latestRelease() async throws -> Release {
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!)
         // Otherwise an answer up to a minute old may come from the cache.
@@ -76,26 +86,21 @@ final class Updater {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw OopsError("GitHub did not answer.") }
-        struct Asset: Decodable { let name: String; let browser_download_url: URL }
-        struct Body: Decodable { let tag_name: String; let assets: [Asset] }
-        let body = try JSONDecoder().decode(Body.self, from: data)
-        guard let version = Version(body.tag_name),
-              let zip = body.assets.first(where: { $0.name == "Oops.zip" })?.browser_download_url,
-              zip.scheme == "https" else { throw OopsError("The release has no Oops.zip.") }
-        return Release(version: version, zip: zip)
+        return try Release(json: data)
     }
 
-    private func download(_ release: Release) async throws -> URL {
+    /// Off the main thread, like `verify`: both take a while.
+    nonisolated private func download(_ release: Release, to folder: URL) async throws -> URL {
         let (file, response) = try await URLSession.shared.download(from: release.zip)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw OopsError("The download failed.") }
-        let folder = FileManager.default.temporaryDirectory.appending(path: "Oops-update-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == release.size else { throw OopsError("The download failed.") }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let unzip = Process()
         unzip.executableURL = URL(filePath: "/usr/bin/ditto")
         unzip.arguments = ["-x", "-k", file.path, folder.path]
         try unzip.run()
         unzip.waitUntilExit()
-        try? FileManager.default.removeItem(at: file)
         let app = folder.appending(path: "Oops.app")
         guard unzip.terminationStatus == 0, FileManager.default.fileExists(atPath: app.path) else {
             throw OopsError("The download is not an Oops app.")
@@ -105,7 +110,7 @@ final class Updater {
 
     /// Same identifier, same team, Developer ID, notarized, every nested part intact, and the version
     /// the release promised.
-    private func verify(_ app: URL, version: Version) throws {
+    nonisolated private func verify(_ app: URL, version: Version) async throws {
         var code: SecStaticCode?
         var requirement: SecRequirement?
         let text = "anchor apple generic and identifier \"\(bundleID)\" and certificate leaf[subject.OU] = \"\(team)\""
@@ -118,22 +123,20 @@ final class Updater {
         guard SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess else {
             throw OopsError("The download is not signed by Oops's developer.")
         }
-        let info = Bundle(url: app)?.infoDictionary
-        guard info?["CFBundleIdentifier"] as? String == bundleID,
-              Version(info?["CFBundleShortVersionString"] as? String ?? "") == version else {
-            throw OopsError("The download is not the expected version.")
-        }
+        guard Release.version(of: app) == version else { throw OopsError("The download is not the expected version.") }
     }
 
-    /// Swaps the app in place and opens the new copy.
+    /// Swaps the app in place and opens the new copy quietly, once this one is gone.
     private func install(_ app: URL) throws {
         let installed = Bundle.main.bundleURL
         _ = try FileManager.default.replaceItemAt(installed, withItemAt: app)
-        try? FileManager.default.removeItem(at: app.deletingLastPathComponent())
         let reopen = Process()
         reopen.executableURL = URL(filePath: "/bin/sh")
-        reopen.arguments = ["-c", "sleep 2; /usr/bin/open \"$0\"", installed.path]
+        reopen.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; /usr/bin/open -g \"$0\"",
+                            installed.path, String(ProcessInfo.processInfo.processIdentifier)]
         try reopen.run()
+        // Quitting skips the usual cleanup.
+        try? FileManager.default.removeItem(at: app.deletingLastPathComponent())
         NSApp.terminate(nil)
     }
 }
