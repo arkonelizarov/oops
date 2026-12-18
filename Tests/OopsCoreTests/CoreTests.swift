@@ -323,6 +323,19 @@ final class RecommendedTests: XCTestCase {
     func testNoAppIsListedTwice() { XCTAssertEqual(Set(Recommended.apps).count, Recommended.apps.count) }
 }
 
+final class IdleTests: XCTestCase {
+    func testAnUpdateWaitsForTheWindow() {
+        XCTAssertTrue(Idle.mayRestart(isWindowOpen: false, untouched: 0, isAsking: false))
+        XCTAssertFalse(Idle.mayRestart(isWindowOpen: true, untouched: 299, isAsking: false))
+        XCTAssertTrue(Idle.mayRestart(isWindowOpen: true, untouched: 300, isAsking: false))
+    }
+
+    func testAnUpdateNeverInterruptsAQuestion() {
+        XCTAssertFalse(Idle.mayRestart(isWindowOpen: false, untouched: 9999, isAsking: true))
+        XCTAssertFalse(Idle.mayRestart(isWindowOpen: true, untouched: 9999, isAsking: true))
+    }
+}
+
 final class ReleaseTests: XCTestCase {
     private func release(tag: String = "v0.2.0", name: String = "Oops.zip", size: Int = 900_000,
                          url: String = "https://github.com/a/b/Oops.zip") throws -> Release {

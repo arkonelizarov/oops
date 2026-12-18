@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import OopsCore
 import SwiftUI
 
 /// The icon in the menu bar and the window under it. SwiftUI's `MenuBarExtra` cannot open or close its window from code.
@@ -40,6 +41,11 @@ final class MenuWindow: NSObject, NSWindowDelegate {
 
     var isOpen: Bool { panel.isVisible }
 
+    /// Whether an update may replace the app now.
+    var mayRestart: Bool {
+        Idle.mayRestart(isWindowOpen: isOpen, untouched: ProcessInfo.processInfo.systemUptime - panel.lastUsed, isAsking: NSApp.modalWindow != nil)
+    }
+
     @objc private func toggle() { isOpen ? close() : open() }
 
     func open() {
@@ -53,6 +59,7 @@ final class MenuWindow: NSObject, NSWindowDelegate {
         sizing = controller.observe(\.preferredContentSize) { [weak self] controller, _ in
             MainActor.assumeIsolated { self?.place(controller.preferredContentSize) }
         }
+        panel.lastUsed = ProcessInfo.processInfo.systemUptime
         panel.makeKeyAndOrderFront(nil)
         // The button drops its highlight when the mouse goes up, which ends its own event loop.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
@@ -88,10 +95,15 @@ final class MenuWindow: NSObject, NSWindowDelegate {
     /// Takes the keyboard without making the app the one in front.
     private final class Panel: NSPanel {
         var onEscape: () -> Void = {}
+        /// When the window last got a click, a key or a move of the pointer.
+        var lastUsed = 0.0
+
+        private static let uses: Set<NSEvent.EventType> = [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved, .mouseEntered]
 
         override var canBecomeKey: Bool { true }
 
         override func sendEvent(_ event: NSEvent) {
+            if Self.uses.contains(event.type) { lastUsed = ProcessInfo.processInfo.systemUptime }
             // A text field gets Escape first.
             if event.type == .keyDown, event.keyCode == UInt16(kVK_Escape), !(firstResponder is NSText) { return onEscape() }
             super.sendEvent(event)

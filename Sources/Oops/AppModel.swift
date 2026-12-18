@@ -44,7 +44,8 @@ final class AppModel: ObservableObject {
         updater = Updater(repository: info("OopsUpdateRepository"), team: info("OopsTeam"))
     }
 
-    func start() {
+    /// `mayRestart` says whether an update would disturb nobody.
+    func start(mayRestart: @escaping @MainActor () -> Bool) {
         if defaults.object(forKey: "autoLaunch") == nil {
             autoLaunch = true
         } else {
@@ -53,7 +54,7 @@ final class AppModel: ObservableObject {
         }
         updater.onNote = { [weak self] in self?.updateNote = $0 }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false },
-                      canRestart: { !NSApp.windows.contains { $0.isKeyWindow } })
+                      mayRestart: mayRestart)
 
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(appActivated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
