@@ -36,7 +36,7 @@ final class OopsApp: NSObject, NSApplicationDelegate {
         window.onOpen = { [model] in model.readAutoLaunch() }
         window.onClose = { [model] in
             model.closeList()
-            model.message = nil
+            model.clearMessage()
         }
         // Both tell about a change just before it happens.
         model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.moveLogo() }.store(in: &watching)

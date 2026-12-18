@@ -27,8 +27,7 @@ final class AppModel: ObservableObject {
 
     /// The bundle identifier up to 0.2.1.
     static let oldBundleID = "com.arkonelizarov.oops"
-    /// The settings came from there just now, so the login item of that version has to be replaced too.
-    private let hasMoved: Bool
+    private let move: Move.Result
 
     private let defaults: UserDefaults
     private let updater: Updater
@@ -38,9 +37,8 @@ final class AppModel: ObservableObject {
     /// Does nothing to the Mac until `start`.
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        hasMoved = UserDefaults(suiteName: Self.oldBundleID).map {
-            Move.settings(["rules", "free", "autoLaunch", "autoUpdate"], from: $0, to: defaults)
-        } ?? false
+        move = UserDefaults(suiteName: Self.oldBundleID).map { Move.settings(from: $0, to: defaults) } ?? .nothing
+        if move == .failed { NSLog("Oops could not move its settings and will try again at the next start") }
         let saved = defaults.data(forKey: "rules").flatMap { try? JSONDecoder().decode([Rule].self, from: $0) } ?? []
         rules = saved
         keeper = Keeper(rules: Rule.table(saved), free: defaults.string(forKey: "free"))
@@ -51,12 +49,13 @@ final class AppModel: ObservableObject {
 
     /// `mayRestart` says whether an update would disturb nobody.
     func start(mayRestart: @escaping @MainActor () -> Bool) {
-        if defaults.object(forKey: "autoLaunch") == nil || (hasMoved && defaults.bool(forKey: "autoLaunch")) {
+        if defaults.object(forKey: "autoLaunch") == nil, move != .failed {
             // Only once, and once more under the new name. After that the user decides, here or in System Settings.
             setAutoLaunch(true)
         } else {
             readAutoLaunch()
         }
+        if defaults.bool(forKey: Move.unknownLogin) { message = "Turn on Auto-launch to keep your layouts after a restart." }
         updater.onNote = { [weak self] in self?.updateNote = $0 }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false },
                       mayRestart: mayRestart)
@@ -213,6 +212,7 @@ final class AppModel: ObservableObject {
 
     func setAutoLaunch(_ on: Bool) {
         defaults.set(on, forKey: "autoLaunch")
+        defaults.removeObject(forKey: Move.unknownLogin)
         message = AutoLaunch.set(on, MainApp(), app: "Oops")
         readAutoLaunch()
     }
@@ -220,6 +220,12 @@ final class AppModel: ObservableObject {
     func readAutoLaunch() {
         let isOn = MainApp().state == .on
         if autoLaunch != isOn { autoLaunch = isOn }
+    }
+
+    /// The window closed, so the user has seen the message.
+    func clearMessage() {
+        if message != nil { defaults.removeObject(forKey: Move.unknownLogin) }
+        message = nil
     }
 
     private struct MainApp: LoginItem {

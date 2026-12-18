@@ -12,6 +12,8 @@ final class Updater {
     private let current = Version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") ?? Version("0")!
     /// Tells the new copy that an update opened it, not a person.
     static let quietly = "--quietly"
+    /// Keeps no cache or cookies on the Mac.
+    private let session = URLSession(configuration: .ephemeral)
     private var isRunning = false
     private var clearing: Task<Void, Never>?
     private var isEnabled: @MainActor () -> Bool = { false }
@@ -58,11 +60,17 @@ final class Updater {
                 let app = try await download(release, to: folder)
                 try await verify(app, version: release.version)
                 // Not while someone uses the window, and not if auto-update was turned off meanwhile.
-                while isEnabled(), !mayRestart() { try await Task.sleep(for: .seconds(1)) }
-                if isEnabled() {
-                    // Once more, because the wait may have been long.
-                    try await verify(app, version: release.version)
-                    try install(app)
+                while isEnabled() {
+                    if mayRestart() {
+                        // Once more, because the wait may have been long.
+                        try await verify(app, version: release.version)
+                        // That took a moment too, and someone may have opened the window or turned auto-update off.
+                        if isEnabled(), mayRestart() {
+                            try install(app)
+                            break
+                        }
+                    }
+                    try await Task.sleep(for: .seconds(1))
                 }
                 onNote(nil)
                 return
@@ -91,7 +99,7 @@ final class Updater {
         // Otherwise an answer up to a minute old may come from the cache.
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.httpShouldHandleCookies = false
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let (bytes, response) = try await session.bytes(for: request)
         // Leaving early, for any reason, also ends the download.
         defer { bytes.task.cancel() }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw OopsError("GitHub did not answer.") }
