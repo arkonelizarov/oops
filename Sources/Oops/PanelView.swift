@@ -16,12 +16,18 @@ struct PanelView: View {
         .frame(width: 290)
         // Opaque, so the desktop does not show through (also in screenshots).
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
-        .onDisappear { model.closeList() }
+        .onDisappear {
+            model.closeList()
+            model.message = nil
+        }
     }
 
     @ViewBuilder private var main: some View {
+        // A message takes the place of the header, so the window does not jump.
         header
-        if let message = model.message { note(message) }
+            .opacity(model.message == nil ? 1 : 0)
+            .accessibilityHidden(model.message != nil)
+            .overlay(alignment: .leading) { if let message = model.message { note(message).lineLimit(1) } }
         if model.layouts.isEmpty {
             note("Turn on a Russian or English layout in System Settings → Keyboard → Input Sources.")
         } else if model.rules.isEmpty {
@@ -76,7 +82,7 @@ struct PanelView: View {
             IconToggle(isOn: $model.autoLaunch, icon: "play.circle", name: "Auto-launch")
                 .onHover { hover(.launch, $0) }
             IconToggle(isOn: $model.autoUpdate, icon: "checkmark.icloud", name: "Auto-update")
-                .accessibilityHint("Version \(version)")
+                .accessibilityHint([model.updateNote, "Version \(version)"].compactMap { $0 }.joined(separator: ". "))
                 .onHover { hover(.update, $0) }
             Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
                 .buttonStyle(.borderless)
@@ -148,13 +154,14 @@ private struct RuleRow: View {
             }
             Spacer(minLength: 8)
             picker.labelsHidden().controlSize(.small).fixedSize()
+                .accessibilityAction(named: "Delete") { model.remove(rule) }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(model.activeRule == rule ? Color.primary.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .contextMenu { Button("Delete", role: .destructive) { model.remove(rule) } }
-        .accessibilityAction(named: "Delete") { model.remove(rule) }
+        .onDeleteCommand { model.remove(rule) }
     }
 
     /// EN | RU, or a menu with full names when a language has several layouts.
@@ -176,17 +183,34 @@ private struct RuleRow: View {
     private var isInstalled: Bool { model.layouts.contains { $0.id == rule.layout } }
 }
 
-/// Every installed app, with a search. Return adds the first one, Escape goes back.
+/// Every installed app, with a search. The arrow keys choose, Return adds, Escape goes back.
 private struct AppPicker: View {
     @ObservedObject var model: AppModel
     let apps: [AppInfo]
     @State private var text = ""
     @State private var hovered: String?
+    /// Chosen with the arrow keys; otherwise Return takes the first one.
+    @State private var chosen: String?
     @FocusState private var isSearching: Bool
 
     private var found: [AppInfo] { Search.filter(apps, text) { $0.name } }
+    private var next: AppInfo? { found.first { $0.id == chosen } ?? found.first }
+
+    private func move(_ step: Int, _ scroll: ScrollViewProxy) -> KeyPress.Result {
+        let found = found
+        guard !found.isEmpty else { return .ignored }
+        let index = found.firstIndex { $0.id == chosen } ?? (text.isEmpty ? -1 : 0)
+        chosen = found[min(max(index + step, 0), found.count - 1)].id
+        hovered = nil
+        scroll.scrollTo(chosen)
+        return .handled
+    }
 
     var body: some View {
+        ScrollViewReader { scroll in VStack(alignment: .leading, spacing: 12) { content(scroll) } }
+    }
+
+    @ViewBuilder private func content(_ scroll: ScrollViewProxy) -> some View {
         HStack(spacing: 8) {
             Button { model.closeList() } label: { Image(systemName: "chevron.left") }
                 .buttonStyle(.borderless)
@@ -195,7 +219,10 @@ private struct AppPicker: View {
             TextField("Search apps", text: $text)
                 .textFieldStyle(.roundedBorder)
                 .focused($isSearching)
-                .onSubmit { if let first = found.first { model.add(first) } }
+                .onSubmit { if let next { model.add(next) } }
+                .onChange(of: text) { chosen = nil }
+                .onKeyPress(.downArrow) { move(1, scroll) }
+                .onKeyPress(.upArrow) { move(-1, scroll) }
                 .onExitCommand { model.closeList() }
         }
         .onAppear { isSearching = true }
@@ -204,6 +231,7 @@ private struct AppPicker: View {
                 ForEach(found) { app in
                     Button { model.add(app) } label: { row(app) }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(isNext(app) ? .isSelected : [])
                         .onHover { hovered = $0 ? app.id : (hovered == app.id ? nil : hovered) }
                 }
             }
@@ -217,9 +245,11 @@ private struct AppPicker: View {
             .foregroundStyle(.secondary)
     }
 
+    /// What Return adds is marked once the search or the arrow keys are used.
+    private func isNext(_ app: AppInfo) -> Bool { (chosen != nil || !text.isEmpty) && app == next }
+
     private func row(_ app: AppInfo) -> some View {
-        // Return takes the first result, so it is marked while searching.
-        let isMarked = hovered == app.id || (hovered == nil && !text.isEmpty && app == found.first)
+        let isMarked = hovered == app.id || (hovered == nil && isNext(app))
         return HStack(spacing: 8) {
             Image(nsImage: AppList.icon(app.id, path: app.path)).resizable().frame(width: 20, height: 20).accessibilityHidden(true)
             Text(app.name).lineLimit(1)

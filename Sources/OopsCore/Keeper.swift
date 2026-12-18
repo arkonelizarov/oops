@@ -48,13 +48,19 @@ public struct Keeper {
     /// Set while the free layout is on its way back. Until then, a change is not the user's.
     private var restoreUntil: TimeInterval?
     private var corrections: [TimeInterval] = []
+    /// A rule was in force when we last looked. The layout it needs may be gone since.
+    private var wasRuled = false
 
     /// How long a late change from the previous app may still arrive.
-    static let settling: TimeInterval = 0.5
+    static let settling: TimeInterval = 0.6
     /// If something else keeps changing the layout, do not fight it more often than this every second.
     static let maxCorrections = 5
 
-    public init(rules: [String: String] = [:]) { self.rules = rules }
+    /// `free` is the one from the last run, so a restart inside an app with a rule does not lose it.
+    public init(rules: [String: String] = [:], free: String? = nil) {
+        self.rules = rules
+        self.free = free
+    }
 
     /// The layout the app in front must have.
     public func wanted(_ installed: Set<String>) -> String? {
@@ -63,21 +69,20 @@ public struct Keeper {
 
     /// Another app came to the front.
     public mutating func activated(_ app: String?, _ s: Situation) -> Action {
-        let wasRuled = wanted(s.installed) != nil
         front = app
         corrections = []
-        return settle(wasRuled: wasRuled, s)
+        return settle(s)
     }
 
     /// The user changed a rule, or layouts were added or removed.
     public mutating func rulesChanged(_ rules: [String: String], _ s: Situation) -> Action {
-        let wasRuled = wanted(s.installed) != nil
         self.rules = rules
-        return settle(wasRuled: wasRuled, s)
+        return settle(s)
     }
 
-    private mutating func settle(wasRuled: Bool, _ s: Situation) -> Action {
+    private mutating func settle(_ s: Situation) -> Action {
         let isRuled = wanted(s.installed) != nil
+        defer { wasRuled = isRuled }
         if isRuled {
             // Nothing was remembered yet: the layout before the first rule is the free one.
             if free == nil, !s.isSecure { free = s.current }
@@ -85,13 +90,19 @@ public struct Keeper {
         } else if wasRuled {
             // With the system setting on, macOS brings back each document's layout by itself.
             restoreUntil = s.systemRemembers ? nil : s.now + Self.settling
+        } else if restoreUntil == nil {
+            remember(s)
         }
         return check(s)
     }
 
     /// The layout changed: by hand, by macOS, by another app, or by us.
     public mutating func layoutChanged(_ s: Situation) -> Action {
-        if wanted(s.installed) == nil, restoreUntil == nil { remember(s) }
+        if wanted(s.installed) == nil {
+            // The layout of the rule was just removed, and macOS chose another one.
+            if wasRuled { return settle(s) }
+            if restoreUntil == nil { remember(s) }
+        }
         return check(s)
     }
 

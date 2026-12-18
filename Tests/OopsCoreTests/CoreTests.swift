@@ -10,8 +10,8 @@ private struct Mac {
     var selected: [String] = []
     var last = Keeper.Action.nothing
 
-    init(_ rules: [String: String], current: String = ru) {
-        keeper = Keeper(rules: rules)
+    init(_ rules: [String: String], current: String = ru, free: String? = nil) {
+        keeper = Keeper(rules: rules, free: free)
         s.current = current
     }
 
@@ -202,6 +202,43 @@ final class KeeperTests: XCTestCase {
         XCTAssertEqual(mac.keeper.free, en)
     }
 
+    func testFreeLayoutSurvivesARestartInsideAnAppWithARule() {
+        var mac = Mac(["warp": en], current: en, free: ru)
+        mac.open("warp")
+        mac.open("telegram")
+        XCTAssertEqual(mac.s.current, ru)
+    }
+
+    func testOldFreeLayoutDoesNotReplaceTheOneInUse() {
+        var mac = Mac(["warp": en], current: ja, free: ru)
+        mac.open("telegram")
+        XCTAssertEqual(mac.s.current, ja)
+        mac.open("warp")
+        mac.open("telegram")
+        XCTAssertEqual(mac.s.current, ja)
+    }
+
+    func testFreeLayoutComesBackWhenTheLayoutOfTheRuleIsRemoved() {
+        var mac = Mac(["warp": en])
+        mac.open("warp")
+        mac.s.installed = [ru, ja]
+        mac.press(ja) // macOS picks some other layout.
+        XCTAssertEqual(mac.s.current, ru)
+        XCTAssertEqual(mac.keeper.free, ru)
+    }
+
+    func testLateSwitchCountsAsTheUsersOnlyAfterSettling() {
+        var mac = Mac(["warp": en])
+        mac.open("warp")
+        mac.open("telegram")
+        mac.wait(Keeper.settling - 0.01)
+        mac.press(en)
+        XCTAssertEqual(mac.s.current, ru)
+        mac.wait(0.02)
+        mac.press(en)
+        XCTAssertEqual(mac.s.current, en)
+    }
+
     func testAppWithoutABundleID() {
         var mac = Mac(["warp": en])
         mac.open("warp")
@@ -255,5 +292,39 @@ final class SearchTests: XCTestCase {
     func testFindsInTheWrongLayout() {
         XCTAssertEqual(find("цфкз"), ["Warp"])
         XCTAssertEqual(find("pfvtn"), ["Заметки"])
+    }
+}
+
+final class ReleaseTests: XCTestCase {
+    private func release(tag: String = "v0.2.0", name: String = "Oops.zip", size: Int = 900_000,
+                         url: String = "https://github.com/a/b/Oops.zip") throws -> Release {
+        try Release(json: Data(#"{"tag_name":"\#(tag)","assets":[{"name":"\#(name)","size":\#(size),"browser_download_url":"\#(url)"}]}"#.utf8))
+    }
+
+    func testReadsARelease() throws {
+        let good = try release()
+        XCTAssertEqual(good.version, Version("0.2.0"))
+        XCTAssertEqual(good.size, 900_000)
+    }
+
+    func testRefusesWhatIsNotOops() {
+        XCTAssertThrowsError(try release(tag: "latest"))
+        XCTAssertThrowsError(try release(name: "Other.zip"))
+        XCTAssertThrowsError(try release(url: "http://github.com/a/b/Oops.zip"))
+        XCTAssertThrowsError(try release(size: 0))
+        XCTAssertThrowsError(try release(size: Release.maxSize + 1))
+        XCTAssertThrowsError(try Release(json: Data("<html>".utf8)))
+    }
+
+    func testReadsTheVersionFromTheDiskEveryTime() throws {
+        let app = FileManager.default.temporaryDirectory.appending(path: "OopsTests-\(UUID().uuidString).app")
+        defer { try? FileManager.default.removeItem(at: app) }
+        try FileManager.default.createDirectory(at: app.appending(path: "Contents"), withIntermediateDirectories: true)
+        XCTAssertNil(Release.version(of: app))
+        for version in ["0.2.0", "0.1.0"] {
+            let info = try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": version], format: .xml, options: 0)
+            try info.write(to: app.appending(path: "Contents/Info.plist"))
+            XCTAssertEqual(Release.version(of: app), Version(version))
+        }
     }
 }

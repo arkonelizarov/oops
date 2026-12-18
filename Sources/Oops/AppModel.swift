@@ -37,7 +37,7 @@ final class AppModel: ObservableObject {
         self.defaults = defaults
         let saved = defaults.data(forKey: "rules").flatMap { try? JSONDecoder().decode([Rule].self, from: $0) } ?? []
         rules = saved
-        keeper = Keeper(rules: Rule.table(saved))
+        keeper = Keeper(rules: Rule.table(saved), free: defaults.string(forKey: "free"))
         autoLaunch = defaults.object(forKey: "autoLaunch") as? Bool ?? true
         autoUpdate = defaults.object(forKey: "autoUpdate") as? Bool ?? true
         func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
@@ -45,7 +45,12 @@ final class AppModel: ObservableObject {
     }
 
     func start() {
-        updateLoginItem()
+        if defaults.object(forKey: "autoLaunch") == nil {
+            autoLaunch = true
+        } else {
+            // It may have been turned off in System Settings. That choice counts.
+            autoLaunch = SMAppService.mainApp.status == .enabled
+        }
         updater.onNote = { [weak self] in self?.updateNote = $0 }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false },
                       canRestart: { !NSApp.windows.contains { $0.isKeyWindow } })
@@ -91,7 +96,9 @@ final class AppModel: ObservableObject {
         case .wait: if follow == nil { keepChecking(atLeast: 0) }
         case .nothing: break
         }
-        current = situation().current
+        let now = situation().current
+        if current != now { current = now }
+        if let free = keeper.free, free != defaults.string(forKey: "free") { defaults.set(free, forKey: "free") }
     }
 
     /// Looks again for a moment after a change of app, because a late switch may still arrive, and for as long
@@ -101,7 +108,8 @@ final class AppModel: ObservableObject {
         follow = Task { [weak self] in
             var passed = 0.0
             while true {
-                let pause = passed < 0.6 ? 0.1 : 0.25
+                // A panel or a password field may stay for long.
+                let pause = passed < 0.6 ? 0.1 : passed < 10 ? 0.25 : 1
                 try? await Task.sleep(for: .seconds(pause))
                 guard !Task.isCancelled, let self else { return }
                 passed += pause
@@ -171,11 +179,11 @@ final class AppModel: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let app = AppList.app(at: url.path) else {
-            message = "This app has no identifier, so Oops cannot recognise it."
+            message = "This app cannot have its own layout"
             return
         }
         if Keyboard.panelOnlyApps.contains(app.id) {
-            message = "\(app.name) opens on top of other apps and macOS does not announce it, so it cannot have its own layout yet."
+            message = "\(app.name) cannot have its own layout"
             return
         }
         add(app)
@@ -199,7 +207,11 @@ final class AppModel: ObservableObject {
             if autoLaunch, service.status != .enabled { try service.register() }
             if !autoLaunch, service.status == .enabled { try service.unregister() }
         } catch {
-            message = "Could not change the login item: \(error.localizedDescription)"
+            NSLog("Oops could not change the login item: %@", error.localizedDescription)
+            message = "Could not change Auto-launch"
         }
+        if service.status == .requiresApproval, autoLaunch { message = "Allow Oops in System Settings → Login Items" }
+        // The icon shows what is true.
+        if autoLaunch != (service.status == .enabled) { autoLaunch = service.status == .enabled }
     }
 }
