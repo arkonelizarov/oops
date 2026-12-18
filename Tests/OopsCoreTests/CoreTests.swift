@@ -375,56 +375,73 @@ final class AutoLaunchTests: XCTestCase {
     }
 }
 
-final class HandoverTests: XCTestCase {
-    func testLeavesAndSaysWhatItWas() {
-        for (state, wasOn) in [(LoginItemState.on, true), (.needsApproval, false), (.off, false)] {
-            let item = FakeItem(state), store = FakeStore()
-            Handover.leave(item, store)
-            XCTAssertEqual(item.state, .off)
-            XCTAssertEqual(store.values["autoLaunch"] as? Bool, wasOn)
-            XCTAssertEqual(Handover.isUnderWay(store), wasOn)
-        }
-    }
-
-    func testComesBackIfTheAppWasNotReplaced() {
-        let item = FakeItem(.on), store = FakeStore()
-        Handover.leave(item, store)
-        XCTAssertNil(Handover.takeBack(item, store, app: "Oops"))
-        XCTAssertEqual(item.state, .on)
-        XCTAssertFalse(Handover.isUnderWay(store))
-    }
-
-    func testNeverTurnsOnWhatWasOff() {
-        for state in [LoginItemState.off, .needsApproval] {
-            let item = FakeItem(state), store = FakeStore()
-            XCTAssertNil(Handover.takeBack(item, store, app: "Oops"))
-            XCTAssertEqual(item.calls, 0)
-            Handover.leave(item, store)
-            XCTAssertNil(Handover.takeBack(item, store, app: "Oops"))
-            XCTAssertEqual(item.state, .off)
-        }
-    }
-}
-
 final class SignatureTests: XCTestCase {
-    func testAcceptsExactlyTheseNames() {
-        let text = Signature.requirement(identifiers: ["com.example.old", "com.example.new"], team: "ABCDE12345")
+    func testChecksEverything() {
+        let text = Signature.requirement(identifier: "com.example.app", team: "ABCDE12345")
         var requirement: SecRequirement?
         XCTAssertEqual(SecRequirementCreateWithString(text as CFString, [], &requirement), errSecSuccess)
-        // Without the brackets, the first name alone would be enough and nothing else would be checked.
-        XCTAssertTrue(text.contains("and (identifier \"com.example.old\" or identifier \"com.example.new\") and"))
-        for part in ["anchor apple generic", "subject.OU] = \"ABCDE12345\"", "1.2.840.113635.100.6.2.6", "notarized"] { XCTAssertTrue(text.contains(part)) }
+        XCTAssertFalse(text.contains(" or "))
+        for part in ["anchor apple generic", "identifier \"com.example.app\"", "subject.OU] = \"ABCDE12345\"", "1.2.840.113635.100.6.2.6", "notarized"] {
+            XCTAssertTrue(text.contains(part))
+        }
     }
 
     func testAnotherAppFromAppleIsRefused() throws {
         var code: SecStaticCode?, requirement: SecRequirement?
         let app = URL(filePath: "/System/Applications/Calculator.app")
         XCTAssertEqual(SecStaticCodeCreateWithPath(app as CFURL, [], &code), errSecSuccess)
-        for names in [["com.example.old", "com.example.new"], ["com.apple.calculator", "com.example.new"]] {
-            let text = Signature.requirement(identifiers: names, team: "ABCDE12345")
+        for name in ["com.example.app", "com.apple.calculator"] {
+            let text = Signature.requirement(identifier: name, team: "ABCDE12345")
             XCTAssertEqual(SecRequirementCreateWithString(text as CFString, [], &requirement), errSecSuccess)
             XCTAssertNotEqual(SecStaticCodeCheckValidity(try XCTUnwrap(code), [], requirement), errSecSuccess)
         }
+    }
+}
+
+final class MoveTests: XCTestCase {
+    private let mark = "updatesQuietly"
+
+    func testMovesOnce() {
+        let old = FakeStore(["rules": Data([1, 2]), "free": "ru", "autoUpdate": false, "autoLaunch": false, mark: true, "leftLogin": false, "other": 1])
+        let new = FakeStore()
+        XCTAssertEqual(Move.settings(from: old, to: new), .moved)
+        XCTAssertEqual(new.values["rules"] as? Data, Data([1, 2]))
+        XCTAssertEqual(new.values["free"] as? String, "ru")
+        XCTAssertEqual(new.values["autoUpdate"] as? Bool, false)
+        XCTAssertEqual(Array(old.values.keys), ["other"])
+        // An old copy that is opened again must not undo what was changed since.
+        old.values = ["free": "en"]
+        XCTAssertEqual(Move.settings(from: old, to: new), .nothing)
+        XCTAssertEqual(new.values["free"] as? String, "ru")
+    }
+
+    /// Nothing saved means that the start turns Auto-launch on, as after a first installation.
+    func testAutoLaunchComesBackOnlyIfItWasSurelyOn() {
+        for (saved, isExact, expected, isUnknown) in [(true, true, nil, false), (true, false, false, true),
+                                                      (false, true, false, false), (false, false, false, false)] as [(Bool, Bool, Bool?, Bool)] {
+            let old = FakeStore(["autoLaunch": saved]), new = FakeStore()
+            if isExact { old.values[mark] = true }
+            XCTAssertEqual(Move.settings(from: old, to: new), .moved)
+            XCTAssertEqual(new.values["autoLaunch"] as? Bool, expected)
+            XCTAssertEqual(new.values[Move.unknownLogin] as? Bool ?? false, isUnknown)
+        }
+    }
+
+    func testAFailureLosesNothingAndIsTriedAgain() {
+        let old = FakeStore(["rules": Data([1]), "free": "ru"]), new = FakeStore()
+        new.broken = "rules"
+        XCTAssertEqual(Move.settings(from: old, to: new), .failed)
+        XCTAssertEqual(old.values.count, 2)
+        new.broken = nil
+        XCTAssertEqual(Move.settings(from: old, to: new), .moved)
+        XCTAssertEqual(new.values["rules"] as? Data, Data([1]))
+        XCTAssertTrue(old.values.isEmpty)
+    }
+
+    func testANewInstallHasNothingToMove() {
+        let new = FakeStore()
+        XCTAssertEqual(Move.settings(from: FakeStore(), to: new), .nothing)
+        XCTAssertNil(new.values["autoLaunch"])
     }
 }
 

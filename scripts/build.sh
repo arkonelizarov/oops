@@ -22,7 +22,7 @@ if [[ ${1:-} == --release ]]; then
 	mkdir -p build/release.noindex
 	xcodebuild archive -quiet -project Oops.xcodeproj -scheme Oops -configuration Release \
 		-destination "generic/platform=macOS" -derivedDataPath build/xcode.noindex -archivePath "$archive" \
-		-allowProvisioningUpdates -allowProvisioningDeviceRegistration "${@:2}"
+		-allowProvisioningUpdates "${@:2}"
 	for key in OopsTeam OopsUpdateRepository; do
 		[[ -n $(/usr/libexec/PlistBuddy -c "Print :$key" "$archive/Products/Applications/Oops.app/Contents/Info.plist") ]] ||
 			{ echo "$key is empty, so this build could never update itself." >&2; exit 1; }

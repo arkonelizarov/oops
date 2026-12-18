@@ -25,8 +25,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Version 0.2.0 and older did not tell the new copy that an update opened it.
-    let isFirstRunAfterOldUpdate: Bool
+    /// The bundle identifier up to 0.2.2.
+    static let oldBundleID = "com.arkonelizarov.oops"
+    private let move: Move.Result
 
     private let defaults: UserDefaults
     private let updater: Updater
@@ -36,29 +37,26 @@ final class AppModel: ObservableObject {
     /// Does nothing to the Mac until `start`.
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        move = UserDefaults(suiteName: Self.oldBundleID).map { Move.settings(from: $0, to: defaults) } ?? .nothing
+        if move == .failed { NSLog("Oops could not move its settings and will try again at the next start") }
         let saved = defaults.data(forKey: "rules").flatMap { try? JSONDecoder().decode([Rule].self, from: $0) } ?? []
         rules = saved
         keeper = Keeper(rules: Rule.table(saved), free: defaults.string(forKey: "free"))
         autoUpdate = defaults.object(forKey: "autoUpdate") as? Bool ?? true
-        isFirstRunAfterOldUpdate = defaults.object(forKey: "autoLaunch") != nil && !defaults.bool(forKey: "updatesQuietly")
         func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
         updater = Updater(repository: info("OopsUpdateRepository"), team: info("OopsTeam"))
     }
 
     /// `mayRestart` says whether an update would disturb nobody.
     func start(mayRestart: @escaping @MainActor () -> Bool) {
-        if defaults.object(forKey: "autoLaunch") == nil {
-            // Only once. After that the user decides, here or in System Settings.
+        if defaults.object(forKey: "autoLaunch") == nil, move != .failed {
+            // Only once, and once more under the new name. After that the user decides, here or in System Settings.
             setAutoLaunch(true)
         } else {
-            takeLoginBack()
+            readAutoLaunch()
         }
-        defaults.set(true, forKey: "updatesQuietly")
+        if defaults.bool(forKey: Move.unknownLogin) { message = "Turn on Auto-launch to keep your layouts after a restart." }
         updater.onNote = { [weak self] in self?.updateNote = $0 }
-        updater.onRename = { [weak self] isStarting in
-            guard let self else { return }
-            if isStarting { Handover.leave(MainApp(), defaults) } else { takeLoginBack() }
-        }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false },
                       mayRestart: mayRestart)
 
@@ -214,22 +212,20 @@ final class AppModel: ObservableObject {
 
     func setAutoLaunch(_ on: Bool) {
         defaults.set(on, forKey: "autoLaunch")
-        defaults.removeObject(forKey: "leftLogin")
+        defaults.removeObject(forKey: Move.unknownLogin)
         message = AutoLaunch.set(on, MainApp(), app: "Oops")
         readAutoLaunch()
     }
 
     func readAutoLaunch() {
         let isOn = MainApp().state == .on
-        // So the renamed copy does not turn on what was turned off in System Settings.
-        if !Handover.isUnderWay(defaults) { defaults.set(isOn, forKey: "autoLaunch") }
         if autoLaunch != isOn { autoLaunch = isOn }
     }
 
-    /// After a handover to a renamed copy that did not happen.
-    private func takeLoginBack() {
-        if let problem = Handover.takeBack(MainApp(), defaults, app: "Oops") { message = problem }
-        readAutoLaunch()
+    /// The window closed, so the user has seen the message.
+    func clearMessage() {
+        if message != nil { defaults.removeObject(forKey: Move.unknownLogin) }
+        message = nil
     }
 
     private struct MainApp: LoginItem {
