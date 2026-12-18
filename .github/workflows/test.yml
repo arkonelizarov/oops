@@ -4,6 +4,10 @@ on:
   pull_request:
 permissions:
   contents: read
+# A newer push to a pull request replaces the test that still waits or runs. On main every test runs.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: macos-latest
