@@ -10,6 +10,8 @@ final class MenuWindow: NSObject, NSWindowDelegate {
     private let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     private let content: () -> AnyView
     private var sizing: NSKeyValueObservation?
+    /// Where the icon was when the window opened. A menu bar that hides meanwhile does not move the window.
+    private var icon: CGRect?
     /// Escape was pressed. Returns whether there was something to cancel; otherwise the window closes.
     var onEscape: () -> Bool = { false }
     var onOpen: () -> Void = {}
@@ -49,8 +51,22 @@ final class MenuWindow: NSObject, NSWindowDelegate {
 
     @objc private func toggle() { isOpen ? close() : open() }
 
+    /// The menu bar places the icon a moment after launch. If it has not by then, the icon is hidden.
+    func openAfterLaunch() {
+        Task {
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .seconds(0.1))
+                if WindowPlace.screen(of: iconFrame, in: Self.screens) != nil { break }
+            }
+            // Let it come to rest there.
+            try? await Task.sleep(for: .seconds(0.2))
+            open()
+        }
+    }
+
     func open() {
-        guard !isOpen, item.button?.window != nil else { return }
+        guard !isOpen else { return }
+        icon = iconFrame
         onOpen()
         // A new view every time, so nothing is left over from the last time.
         let controller = NSHostingController(rootView: content().clipShape(Self.shape)
@@ -64,6 +80,8 @@ final class MenuWindow: NSObject, NSWindowDelegate {
         panel.lastUsed = ProcessInfo.processInfo.systemUptime
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         panel.makeKeyAndOrderFront(nil)
+        // SwiftUI chooses the first app by itself, and one press of Delete would remove it. Tab chooses it when the user wants.
+        panel.makeFirstResponder(nil)
         // The button drops its highlight when the mouse goes up, which ends its own event loop.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated { if let self, self.isOpen { self.item.button?.highlight(true) } }
@@ -92,12 +110,13 @@ final class MenuWindow: NSObject, NSWindowDelegate {
 
     private static let shape = RoundedRectangle(cornerRadius: 12)
 
-    /// Under the icon and inside the screen. The top edge stays where it is when the height changes.
+    private var iconFrame: CGRect? { item.isVisible ? item.button?.window?.frame : nil }
+    /// The main screen, the one with the menu bar, comes first.
+    private static var screens: [WindowPlace.Screen] { NSScreen.screens.map { .init(frame: $0.frame, visible: $0.visibleFrame) } }
+
     private func place(_ size: NSSize) {
-        guard let icon = item.button?.window, size.width > 0, size.height > 0 else { return }
-        let screen = (icon.screen ?? .main)?.visibleFrame ?? icon.frame
-        let x = max(min(icon.frame.midX - size.width / 2, screen.maxX - size.width - 8), screen.minX + 8)
-        panel.setFrame(NSRect(x: x, y: icon.frame.minY - 6 - size.height, width: size.width, height: size.height), display: true)
+        guard size.width > 0, size.height > 0, let frame = WindowPlace.frame(of: size, under: icon, in: Self.screens) else { return }
+        panel.setFrame(frame, display: true)
         panel.invalidateShadow()
     }
 
@@ -115,6 +134,10 @@ final class MenuWindow: NSObject, NSWindowDelegate {
             if Self.uses.contains(event.type) { lastUsed = ProcessInfo.processInfo.systemUptime }
             // A text field gets Escape first.
             if event.type == .keyDown, event.keyCode == UInt16(kVK_Escape), !(firstResponder is NSText) { return onEscape() }
+            // With nothing chosen, the first Tab would lead nowhere.
+            if event.type == .keyDown, event.keyCode == UInt16(kVK_Tab), firstResponder === self, let contentView {
+                return event.modifierFlags.contains(.shift) ? selectKeyView(preceding: contentView) : selectKeyView(following: contentView)
+            }
             super.sendEvent(event)
         }
     }

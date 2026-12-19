@@ -38,8 +38,7 @@ final class OopsApp: NSObject, NSApplicationDelegate {
         model.start(mayRestart: { [window] in window.mayRestart })
         moveLogo()
         showLogo()
-        // The menu bar places the icon a moment after launch, and the window hangs under it.
-        if !isQuiet { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [window] in window.open() } }
+        if !isQuiet { window.openAfterLaunch() }
     }
 
     /// Opened again from Finder or Spotlight.

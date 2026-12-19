@@ -2,7 +2,7 @@
 # Builds Oops with Xcode. Needs XcodeGen and Config/Local.xcconfig with your developer team.
 # Usage: build.sh [--install] [--unsigned] | build.sh --test | build.sh --release [BUILD_SETTING=VALUE ...]
 # --release signs with Developer ID, has Apple notarize the app and writes build/Oops.dmg
-# for people and build/Oops.zip for updates, both with the same app.
+# for people and build/Oops.zip for updates, both with the same app. What is needed to read crash reports goes to symbols.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/Oops.iconset build/tools
@@ -12,6 +12,16 @@ forget_copies() {
 	find "$PWD/build" -name Oops.app -prune -exec "$lsregister" -u {} \; >/dev/null 2>&1 || true
 }
 trap forget_copies EXIT
+
+# Without them nobody can read a crash report of this build. They lie outside build, which people empty.
+keep_symbols() {
+	uuids() { dwarfdump --uuid "$1" | awk '{ print $2, $3 }'; }
+	mkdir -p "$1"
+	ditto build/release.noindex/Oops.xcarchive/dSYMs "$1"
+	[[ $(uuids "$1/Oops.app.dSYM") == "$(uuids build/release.noindex/app/Oops.app/Contents/MacOS/Oops)" ]] ||
+		{ echo "The symbols in $1 do not belong to this app." >&2; exit 1; }
+	echo "Symbols: $1"
+}
 
 swiftc -swift-version 6 -parse-as-library -o build/tools/icon Sources/Oops/Logo.swift scripts/icon.swift
 build/tools/icon build/Oops.iconset
@@ -24,6 +34,11 @@ fi
 
 if [[ ${1:-} == --release ]]; then
 	[[ -z $(git status --porcelain) ]] || { echo "Commit your changes first: a release is built from a commit." >&2; exit 1; }
+	build_number() { sed -n 's/^ *CURRENT_PROJECT_VERSION: *"\([0-9]*\)".*/\1/p'; }
+	last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+	number=$(build_number <project.yml)
+	[[ -z $last || $number -gt $(git show "$last:project.yml" | build_number) ]] ||
+		{ echo "Raise CURRENT_PROJECT_VERSION in project.yml: $last already has $number." >&2; exit 1; }
 	archive=build/release.noindex/Oops.xcarchive
 	rm -rf build/release.noindex build/Oops.zip build/Oops.dmg
 	mkdir -p build/release.noindex
@@ -47,6 +62,8 @@ if [[ ${1:-} == --release ]]; then
 			echo "Ready: build/Oops.zip"
 			# The image itself is not signed: that needs a Developer ID certificate on this Mac. The app inside is.
 			scripts/dmg/dmg.sh build/release.noindex/app/Oops.app build/Oops.dmg
+			version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/release.noindex/app/Oops.app/Contents/Info.plist)
+			keep_symbols "symbols/$version-$number-$(git rev-parse --short HEAD)"
 			exit 0
 		fi
 		sleep 20

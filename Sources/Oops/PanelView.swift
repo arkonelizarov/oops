@@ -7,6 +7,8 @@ struct PanelView: View {
     @ObservedObject var model: AppModel
     /// The footer icon under the pointer.
     @State var hovered: FooterItem?
+    /// The app under the pointer.
+    @State var hoveredRule: Rule.ID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -16,6 +18,19 @@ struct PanelView: View {
         .frame(width: 290)
         // Opaque, so the desktop does not show through (also in screenshots).
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+        // Once for every message that appears, when the window is there.
+        .task(id: model.message) { await announce(model.message) }
+    }
+
+    /// VoiceOver says a new message by itself.
+    private func announce(_ message: String?) async {
+        guard let message else { return }
+        // VoiceOver first tells about the window that has just opened.
+        try? await Task.sleep(for: .seconds(0.3))
+        guard !Task.isCancelled else { return }
+        var text = AttributedString(message)
+        text.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(text).post()
     }
 
     @ViewBuilder private var main: some View {
@@ -52,7 +67,10 @@ struct PanelView: View {
 
     private var rows: some View {
         VStack(spacing: 2) {
-            ForEach(model.rules) { RuleRow(model: model, rule: $0) }
+            ForEach(model.rules) { rule in
+                RuleRow(model: model, rule: rule, isHovered: hoveredRule == rule.id)
+                    .onHover { hoveredRule = $0 ? rule.id : (hoveredRule == rule.id ? nil : hoveredRule) }
+            }
         }
         .padding(.horizontal, -8)
     }
@@ -68,8 +86,7 @@ struct PanelView: View {
 
     private var footer: some View {
         HStack(spacing: 14) {
-            Button { model.openList() } label: { Image(systemName: "plus") }
-                .buttonStyle(.borderless)
+            SymbolButton(symbol: "plus") { model.openList() }
                 .foregroundStyle(.primary)
                 .disabled(model.layouts.isEmpty)
                 .onHover { hover(.add, $0) }
@@ -138,10 +155,35 @@ struct PanelView: View {
     }
 }
 
-/// One app and its layout. Right-click deletes it.
+/// A symbol that can be clicked in a square of 28 points but takes only its own place in the window.
+private struct SymbolButton: View {
+    let symbol: String
+    /// How far the square goes to the right of the symbol. Without it, the symbol is in the middle.
+    var right: CGFloat?
+    let action: () -> Void
+
+    var body: some View {
+        Image(systemName: symbol).hidden().overlay(alignment: right == nil ? .center : .trailing) {
+            Button(action: action) {
+                Image(systemName: symbol)
+                    .padding(.trailing, right ?? 0)
+                    .frame(width: 28, height: 28, alignment: right == nil ? .center : .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .fixedSize()
+            .offset(x: right ?? 0)
+        }
+    }
+}
+
+/// One app and its layout. The cross, the Delete key and a right-click delete it.
 private struct RuleRow: View {
     @ObservedObject var model: AppModel
     let rule: Rule
+    let isHovered: Bool
+    /// The keyboard is on the app or on something in its row.
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -151,6 +193,12 @@ private struct RuleRow: View {
                 if !isInstalled { Text("Its layout is turned off").font(.caption).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 8)
+            // Its place is always kept, so nothing moves when it appears.
+            SymbolButton(symbol: "xmark") { model.remove(rule) }
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Delete \(rule.name)")
+                .opacity(isHovered || isFocused ? 1 : 0)
             picker.labelsHidden().controlSize(.small).fixedSize()
                 .accessibilityAction(named: "Delete") { model.remove(rule) }
         }
@@ -159,7 +207,10 @@ private struct RuleRow: View {
         .background(model.activeRule == rule ? Color.primary.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .contextMenu { Button("Delete", role: .destructive) { model.remove(rule) } }
+        .contentShape(.focusEffect, RoundedRectangle(cornerRadius: 8))
+        .focusable()
         .onDeleteCommand { model.remove(rule) }
+        .focused($isFocused)
     }
 
     /// EN | RU, or a menu with full names when a language has several layouts.
@@ -208,8 +259,7 @@ private struct AppPicker: View {
 
     @ViewBuilder private func content(_ scroll: ScrollViewProxy) -> some View {
         HStack(spacing: 8) {
-            Button { model.closeList() } label: { Image(systemName: "chevron.left") }
-                .buttonStyle(.borderless)
+            SymbolButton(symbol: "chevron.left", right: 8) { model.closeList() }
                 .font(.system(size: 13, weight: .medium))
                 .accessibilityLabel("Back")
             SearchField(text: $text, move: { move($0, scroll) }, submit: { if let next { model.add(next) } }, cancel: { model.closeList() })

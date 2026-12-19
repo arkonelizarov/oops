@@ -787,3 +787,47 @@ final class NoticeTests: XCTestCase {
         XCTAssertTrue(store.values.isEmpty)
     }
 }
+
+final class WindowPlaceTests: XCTestCase {
+    private let size = CGSize(width: 290, height: 400)
+    private let main = WindowPlace.Screen(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: CGRect(x: 0, y: 70, width: 1440, height: 800))
+    private let left = WindowPlace.Screen(frame: CGRect(x: -1000, y: 100, width: 1000, height: 700), visible: CGRect(x: -1000, y: 100, width: 1000, height: 675))
+    private let corner = CGRect(x: 1142, y: 464, width: 290, height: 400)
+
+    func testHangsUnderTheIcon() {
+        let icon = CGRect(x: 1000, y: 870, width: 30, height: 30)
+        XCTAssertEqual(WindowPlace.frame(of: size, under: icon, in: [main, left]), CGRect(x: 870, y: 464, width: 290, height: 400))
+        // Near an edge it moves inside, on the screen where the icon is.
+        XCTAssertEqual(WindowPlace.frame(of: size, under: CGRect(x: 1400, y: 870, width: 30, height: 30), in: [main, left])?.maxX, 1432)
+        let other = WindowPlace.frame(of: size, under: CGRect(x: -990, y: 775, width: 30, height: 25), in: [main, left])
+        XCTAssertEqual(other, CGRect(x: -992, y: 369, width: 290, height: 400))
+    }
+
+    func testAMenuBarThatHidesItselfStillHoldsTheIcon() {
+        let whole = WindowPlace.Screen(frame: main.frame, visible: main.frame)
+        XCTAssertEqual(WindowPlace.frame(of: size, under: CGRect(x: 1000, y: 876, width: 30, height: 24), in: [whole]),
+                       CGRect(x: 870, y: 470, width: 290, height: 400))
+        // Hidden above the screen at this moment.
+        XCTAssertEqual(WindowPlace.frame(of: size, under: CGRect(x: 1000, y: 901, width: 30, height: 24), in: [whole])?.maxX, 1432)
+    }
+
+    func testGoesToTheCornerOfTheMainScreenWithoutAnIcon() {
+        let hidden = [nil, .zero, CGRect(x: 1000, y: 870, width: 0, height: 0), CGRect(x: 0, y: 0, width: 30, height: 30),
+                      CGRect(x: -5000, y: 870, width: 30, height: 30), CGRect(x: 1000, y: 2000, width: 30, height: 30)] as [CGRect?]
+        for icon in hidden {
+            XCTAssertNil(WindowPlace.screen(of: icon, in: [main, left]))
+            XCTAssertEqual(WindowPlace.frame(of: size, under: icon, in: [main, left]), corner, "\(String(describing: icon))")
+        }
+        XCTAssertNil(WindowPlace.frame(of: size, under: nil, in: []))
+    }
+
+    func testStaysInsideTheScreenAndKeepsItsTop() throws {
+        for icon in [nil, CGRect(x: 1425, y: 870, width: 30, height: 30), CGRect(x: 5, y: 870, width: 30, height: 30)] as [CGRect?] {
+            for height in stride(from: 50.0, through: 790, by: 20) {
+                let frame = try XCTUnwrap(WindowPlace.frame(of: CGSize(width: 290, height: height), under: icon, in: [main]))
+                XCTAssertTrue(main.visible.contains(frame), "\(frame)")
+                XCTAssertEqual(frame.maxY, 864)
+            }
+        }
+    }
+}
