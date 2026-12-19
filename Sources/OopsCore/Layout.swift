@@ -40,9 +40,19 @@ public struct Rule: Codable, Identifiable, Equatable, Sendable {
         self.layout = layout
     }
 
-    /// The saved rules. Damaged ones count as none.
-    public static func read(_ data: Data?) -> [Rule] {
-        data.flatMap { try? JSONDecoder().decode([Rule].self, from: $0) } ?? []
+    /// Set when damaged rules were put aside, until the user has been told.
+    public static let damaged = "damagedRulesUntold"
+
+    /// The saved rules. Damaged ones are put aside, where nothing overwrites them, and count as none.
+    public static func load(from settings: SettingsStore) -> [Rule] {
+        guard let saved = settings.object(forKey: "rules") else { return [] }
+        if let data = saved as? Data, let rules = try? JSONDecoder().decode([Rule].self, from: data) { return rules }
+        var number = 1
+        while settings.object(forKey: "damagedRules\(number)") != nil { number += 1 }
+        settings.set(saved, forKey: "damagedRules\(number)")
+        settings.set(true, forKey: damaged)
+        settings.removeObject(forKey: "rules")
+        return []
     }
 
     /// The rules as the keeper needs them. With duplicates, the last one counts.

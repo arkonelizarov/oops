@@ -295,15 +295,42 @@ final class LayoutTests: XCTestCase {
     /// As every version since 0.1.0 has written them.
     func testRulesOfAnEarlierVersionAreRead() {
         let saved = Data(#"[{"app":"dev.warp","name":"Warp","layout":"com.apple.keylayout.ABC"}]"#.utf8)
-        XCTAssertEqual(Rule.read(saved), [Rule(app: "dev.warp", name: "Warp", layout: "com.apple.keylayout.ABC")])
+        let store = FakeStore(["rules": saved])
+        XCTAssertEqual(Rule.load(from: store), [Rule(app: "dev.warp", name: "Warp", layout: "com.apple.keylayout.ABC")])
+        XCTAssertEqual(Array(store.values.keys), ["rules"])
     }
 
-    func testMissingOrDamagedRulesCountAsNone() throws {
-        XCTAssertEqual(Rule.read(nil), [])
-        for text in ["", "{}", "[{\"app\":1}]", "[{\"app\":\"a\"}]"] { XCTAssertEqual(Rule.read(Data(text.utf8)), [], text) }
+    func testDamagedRulesArePutAsideAndNeverOverwritten() {
+        let store = FakeStore()
+        XCTAssertEqual(Rule.load(from: store), [])
+        XCTAssertTrue(store.values.isEmpty, "no rules yet is no damage")
+
+        let damaged: [NSObject] = ["", "{}", "[{\"app\":1}]", "[{\"app\":\"a\"}]"].map { Data($0.utf8) as NSData } + ["not data" as NSString]
+        for (number, saved) in damaged.enumerated() {
+            store.set(saved, forKey: "rules")
+            XCTAssertEqual(Rule.load(from: store), [])
+            XCTAssertNil(store.values["rules"])
+            XCTAssertEqual(store.values[Rule.damaged] as? Bool, true)
+            for (earlier, saved) in damaged.prefix(number + 1).enumerated() {
+                XCTAssertEqual(store.values["damagedRules\(earlier + 1)"] as? NSObject, saved)
+            }
+        }
+        // Once the user has been told, the next start says nothing.
+        store.removeObject(forKey: Rule.damaged)
+        XCTAssertEqual(Rule.load(from: store), [])
+        XCTAssertNil(store.values[Rule.damaged])
+    }
+
+    func testRandomRulesAreReadOrPutAside() throws {
         let good = try JSONEncoder().encode([Rule(app: "a", name: "A", layout: "b"), Rule(app: "c", name: "C", layout: "d")])
         var random = Random.fresh()
-        for _ in 0..<2000 { XCTAssertLessThanOrEqual(Rule.read(random.damage(good)).count, 2, random.note) }
+        for _ in 0..<2000 { 
+            let saved = random.damage(good), store = FakeStore(["rules": saved])
+            let rules = Rule.load(from: store)
+            XCTAssertLessThanOrEqual(rules.count, 2, random.note)
+            XCTAssertEqual((store.values["rules"] ?? store.values["damagedRules1"]) as? Data, saved, random.note)
+            XCTAssertTrue(rules.isEmpty || store.values["rules"] != nil, random.note)
+        }
     }
 
     func testVersions() throws {

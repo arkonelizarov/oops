@@ -14,7 +14,7 @@ import OopsCore
     ]
     @Published var autoLaunch = !isOff
     @Published var autoUpdate = !isOff
-    @Published var message = CommandLine.arguments.contains("message") ? "Allow Oops in System Settings → General → Login Items." : nil
+    @Published var message = CommandLine.arguments.contains("damaged") ? "Your list of apps could not be read. Please add them again." : CommandLine.arguments.contains("message") ? "Allow Oops in System Settings → General → Login Items." : nil
     var updateNote: String?
     let front: AppInfo? = AppInfo(id: "com.apple.Terminal", name: "Terminal")
     var currentLayout: Layout? { layouts[0] }

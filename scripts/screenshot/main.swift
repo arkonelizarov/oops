@@ -1,4 +1,4 @@
-// Usage: screenshot OUTPUT.png [empty] [off] [list] [tip] [message] [dark]. Draws the panel with a soft shadow. Built and run by scripts/screenshot.sh.
+// Usage: screenshot OUTPUT.png [empty] [off] [list] [tip] [message] [damaged] [dark]. Draws the panel with a soft shadow. Built and run by scripts/screenshot.sh.
 import AppKit
 import SwiftUI
 
