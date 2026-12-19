@@ -34,10 +34,14 @@ struct Random: RandomNumberGenerator {
     }
 }
 
-/// GitHub, without the network.
+/// GitHub, without the network. Answers by the last part of the address.
 private final class FakeGitHub: URLProtocol {
-    enum Answer { case data(Data), cutOff(Data), offline }
+    enum Answer {
+        /// With nil for the length, the answer does not say how long it is.
+        case data(Data, length: Int?), cutOff(Data, length: Int), moved(String), status(Int), offline
+    }
     nonisolated(unsafe) static var answers: [String: Answer] = [:]
+    nonisolated(unsafe) static var requests: [URLRequest] = []
 
     static var network: URLSessionConfiguration {
         let configuration = Updater.network
@@ -50,17 +54,32 @@ private final class FakeGitHub: URLProtocol {
     override func stopLoading() {}
     override func startLoading() {
         let url = request.url!
-        func send(_ data: Data) {
-            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        Self.requests.append(request)
+        func answer(_ status: Int, _ fields: [String: String] = [:]) -> HTTPURLResponse {
+            HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: fields)!
+        }
+        func send(_ answer: HTTPURLResponse, _ data: Data = Data()) {
+            client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
         }
         switch Self.answers[url.lastPathComponent] ?? .offline {
-        case .data(let data):
-            send(data)
+        case .data(let data, let length):
+            send(answer(200, length.map { ["Content-Length": "\($0)"] } ?? [:]), data)
             client?.urlProtocolDidFinishLoading(self)
-        case .cutOff(let data):
-            send(data)
+        case .cutOff(let data, let length):
+            send(answer(200, ["Content-Length": "\(length)"]), data)
             client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+        case .moved(let location):
+            var next = request
+            next.url = URL(string: location)
+            let moved = answer(302, ["Location": location])
+            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: moved)
+            // Whoever does not follow gets this answer itself. Without its end, they would wait for ever.
+            send(moved)
+            client?.urlProtocolDidFinishLoading(self)
+        case .status(let status):
+            send(answer(status))
+            client?.urlProtocolDidFinishLoading(self)
         case .offline:
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
         }
@@ -122,9 +141,7 @@ final class UpdateTests: XCTestCase {
         updater.allow(isEnabled: { true }, mayRestart: { true })
         return updater
     }
-    private func release(_ version: String, size: Int) -> FakeGitHub.Answer {
-        .data(Data(#"{"tag_name":"v\#(version)","assets":[{"name":"Oops.zip","size":\#(size),"browser_download_url":"https://example.com/Oops.zip"}]}"#.utf8))
-    }
+    private func release(_ version: String) -> FakeGitHub.Answer { .moved("https://github.com/example/example/releases/tag/v" + version) }
     private func notes() async -> [String] {
         let updater = updater()
         var notes: [String] = []
@@ -167,7 +184,7 @@ final class UpdateTests: XCTestCase {
 
     func testOnlyANewerReleaseIsLoaded() async throws {
         for version in ["0.1.0", "0.0.9"] {
-            FakeGitHub.answers = ["latest": release(version, size: 10)]
+            FakeGitHub.answers = ["latest": release(version)]
             let notes = await notes()
             XCTAssertEqual(notes, ["Checking…", "Up to date · 0.1.0"])
         }
@@ -175,29 +192,40 @@ final class UpdateTests: XCTestCase {
 
     func testABadUpdateLeavesTheInstalledCopy() async throws {
         let zip = try makeZip(version: "0.2.0")
-        let newer = release("0.2.0", size: zip.count)
+        let newer = release("0.2.0"), updating = ["Updating to 0.2.0…"], server = "https://example.com/file"
         let cases: [(String, [String: FakeGitHub.Answer], [String])] = [
             ("offline", [:], []),
-            ("not a release", ["latest": .data(Data("<html>".utf8))], []),
-            ("offline during the download", ["latest": newer], ["Updating to 0.2.0…"]),
-            ("cut off", ["latest": newer, "Oops.zip": .cutOff(zip.prefix(200))], ["Updating to 0.2.0…"]),
-            ("too short", ["latest": newer, "Oops.zip": .data(zip.dropLast())], ["Updating to 0.2.0…"]),
-            ("longer than promised", ["latest": newer, "Oops.zip": .data(zip + [0])], ["Updating to 0.2.0…"]),
-            ("not a zip", ["latest": release("0.2.0", size: 6), "Oops.zip": .data(Data("no zip".utf8))], ["Updating to 0.2.0…"]),
-            ("not signed by the developer", ["latest": newer, "Oops.zip": .data(zip)], ["Updating to 0.2.0…"]),
+            ("no release", ["latest": .status(404)], []),
+            ("too many questions", ["latest": .status(403)], []),
+            ("a page instead of a release", ["latest": .data(Data("<html>".utf8), length: 6)], []),
+            ("another owner", ["latest": .moved("https://github.com/else/example/releases/tag/v0.2.0")], []),
+            ("offline during the download", ["latest": newer], updating),
+            ("no archive", ["latest": newer, "Oops.zip": .status(404)], updating),
+            ("cut off", ["latest": newer, "Oops.zip": .cutOff(zip.prefix(200), length: zip.count)], updating),
+            ("no size", ["latest": newer, "Oops.zip": .data(zip, length: nil)], updating),
+            ("too large", ["latest": newer, "Oops.zip": .data(zip, length: Release.maxSize + 1)], updating),
+            ("too short", ["latest": newer, "Oops.zip": .data(zip.dropLast(), length: zip.count)], updating),
+            ("longer than promised", ["latest": newer, "Oops.zip": .data(zip + [0], length: zip.count)], updating),
+            ("sent on without https", ["latest": newer, "Oops.zip": .moved("http://example.com/file"), "file": .data(zip, length: zip.count)], updating),
+            ("not a zip", ["latest": newer, "Oops.zip": .data(Data("no zip".utf8), length: 6)], updating),
+            ("not signed by the developer", ["latest": newer, "Oops.zip": .moved(server), "file": .data(zip, length: zip.count)], updating),
         ]
         for (name, answers, between) in cases {
-            FakeGitHub.answers = answers
+            (FakeGitHub.answers, FakeGitHub.requests) = (answers, [])
             let notes = await notes()
             XCTAssertEqual(notes, ["Checking…"] + between + ["Could not update"], name)
             XCTAssertEqual(Release.version(of: installed), Version("0.1.0"), name)
+            XCTAssertTrue(FakeGitHub.requests.allSatisfy { $0.url?.scheme == "https" }, name)
         }
+        // The last one went all the way: the page, the archive and the server GitHub sent it on to.
+        XCTAssertEqual(FakeGitHub.requests.map { "\($0.httpMethod ?? "") \($0.url?.absoluteString ?? "")" },
+                       ["HEAD https://github.com/example/example/releases/latest", "GET https://github.com/example/example/releases/download/v0.2.0/Oops.zip", "GET " + server])
         try run("/usr/bin/codesign", "--verify", "--strict", installed.path)
     }
 
     func testAnUpdateNeedsAFolderItCanWriteTo() async throws {
         let applications = installed.deletingLastPathComponent().path
-        FakeGitHub.answers = ["latest": release("0.2.0", size: 10)]
+        FakeGitHub.answers = ["latest": release("0.2.0")]
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: applications)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: applications) }
         let notes = await notes()

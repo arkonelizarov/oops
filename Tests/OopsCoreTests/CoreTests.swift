@@ -545,35 +545,49 @@ final class IdleTests: XCTestCase {
 }
 
 final class ReleaseTests: XCTestCase {
-    private func release(tag: String = "v0.2.0", name: String = "Oops.zip", size: Int = 900_000,
-                         url: String = "https://github.com/a/b/Oops.zip") throws -> Release {
-        try Release(json: Data(#"{"tag_name":"\#(tag)","assets":[{"name":"\#(name)","size":\#(size),"browser_download_url":"\#(url)"}]}"#.utf8))
-    }
+    private let page = "https://github.com/a/b/releases/tag/v0.2.0"
+    private func release(_ location: String?, status: Int = 302) throws -> Release { try Release(status: status, location: location, repository: "a/b") }
 
-    func testReadsARelease() throws {
-        let good = try release()
+    func testReadsTheVersionAndMakesTheAddressItself() throws {
+        XCTAssertEqual(try Release.latest(of: "a/b").absoluteString, "https://github.com/a/b/releases/latest")
+        let good = try release(page)
         XCTAssertEqual(good.version, Version("0.2.0"))
-        XCTAssertEqual(good.size, 900_000)
+        XCTAssertEqual(good.zip.absoluteString, "https://github.com/a/b/releases/download/v0.2.0/Oops.zip")
     }
 
-    func testRefusesWhatIsNotOops() {
-        XCTAssertThrowsError(try release(tag: "latest"))
-        XCTAssertThrowsError(try release(name: "Other.zip"))
-        XCTAssertThrowsError(try release(url: "http://github.com/a/b/Oops.zip"))
-        XCTAssertThrowsError(try release(size: 0))
-        XCTAssertThrowsError(try release(size: Release.maxSize + 1))
-        XCTAssertThrowsError(try Release(json: Data("<html>".utf8)))
-    }
-
-    /// Any answer is either a release within the limits or refused.
-    func testRandomAnswersAreReadOrRefused() {
-        let good = Data(#"{"tag_name":"v0.2.0","assets":[{"name":"Oops.zip","size":900000,"browser_download_url":"https://github.com/a/b/Oops.zip"}]}"#.utf8)
-        var random = Random.fresh()
-        for _ in 0..<5000 {
-            guard let release = try? Release(json: random.damage(good)) else { continue }
-            XCTAssertTrue((1...Release.maxSize).contains(release.size), random.note)
-            XCTAssertEqual(release.zip.scheme, "https", random.note)
+    func testRefusesAnyOtherPage() {
+        for location in [nil, "", "/a/b/releases/tag/v0.2.0", "http://github.com/a/b/releases/tag/v0.2.0", "https://example.com/a/b/releases/tag/v0.2.0",
+                         "https://github.com.example.com/a/b/releases/tag/v0.2.0", "https://github.com@example.com/a/b/releases/tag/v0.2.0",
+                         "https://github.com:444/a/b/releases/tag/v0.2.0", "https://github.com/x/b/releases/tag/v0.2.0",
+                         "https://github.com/a/x/releases/tag/v0.2.0", "https://github.com/a/b/releases", "https://github.com/a/b/releases/tag/",
+                         "https://github.com/a/b/releases/tag/0.2.0", page + "/", page + "/x", page + "/../v9", page + "?x=1", page + "#x", page + " "] {
+            XCTAssertThrowsError(try release(location), location ?? "nothing")
         }
+        for version in ["", "latest", "v1", "1.", "1..2", "-1", "+1", "01.2", "1.2-beta", "1.2.3.4.5", "١.٢", "99999999999999999999"] {
+            XCTAssertThrowsError(try release("https://github.com/a/b/releases/tag/v" + version), version)
+        }
+        for status in [200, 301, 303, 307, 403, 404, 500] { XCTAssertThrowsError(try release(page, status: status), "\(status)") }
+    }
+
+    func testTheSizeMustBeKnownAndWithinTheLimit() throws {
+        XCTAssertEqual(try Release.size("1"), 1)
+        XCTAssertEqual(try Release.size("\(Release.maxSize)"), Release.maxSize)
+        for length in [nil, "", "0", "-5", "many", "1.5", "5, 5", "\(Release.maxSize + 1)", "99999999999999999999"] {
+            XCTAssertThrowsError(try Release.size(length), length ?? "nothing")
+        }
+    }
+
+    /// Any answer is either exactly the page of a release or refused.
+    func testRandomAnswersAreReadOrRefused() {
+        var random = Random.fresh(), read = 0
+        for _ in 0..<5000 {
+            let location = String(decoding: random.damage(Data(page.utf8)), as: UTF8.self)
+            guard let release = try? release(location) else { continue }
+            read += 1
+            XCTAssertEqual(location, "https://github.com/a/b/releases/tag/v\(release.version)", random.note)
+            XCTAssertEqual(release.zip.absoluteString, "https://github.com/a/b/releases/download/v\(release.version)/Oops.zip", random.note)
+        }
+        XCTAssertGreaterThan(read, 0, random.note)
     }
 
     func testStopsReadingAnAnswerThatIsTooLong() async throws {

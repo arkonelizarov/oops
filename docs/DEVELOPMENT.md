@@ -44,7 +44,9 @@ locked until the next start. After an update, a short `/bin/sh` script waits for
 | Whether Oops opens at login | macOS |
 | An update on its way | A temporary folder, removed afterwards |
 
-**Network.** The app asks `api.github.com` for the latest release and downloads it from GitHub. Nothing else.
+**Network.** The app asks `github.com` where `releases/latest` leads and takes the version from there. The address of the download it
+makes itself, and GitHub may send it on to its own server. Nothing else. The GitHub API is not used: it answers only 60 times an hour for
+everyone behind one address.
 
 **From start to end.** A copy with the old bundle identifier is asked to quit, settings move over once, and Auto-launch is turned on the
 first time. Then Oops listens for changes of app and layout, and looks for an update after a minute and every hour. Quitting leaves the

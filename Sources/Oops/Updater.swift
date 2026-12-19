@@ -36,6 +36,7 @@ final class Updater {
     /// Keeps no cache or cookies on the Mac.
     nonisolated static var network: URLSessionConfiguration {
         let settings = URLSessionConfiguration.ephemeral
+        settings.httpCookieStorage = nil
         // A download that crawls must not hold up the next check for days.
         settings.timeoutIntervalForResource = 600
         return settings
@@ -114,27 +115,45 @@ final class Updater {
     }
 
     private func latestRelease() async throws -> Release {
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        return try Release(json: try await fetch(request, limit: 1_000_000))
+        var request = URLRequest(url: try Release.latest(of: repository))
+        request.httpMethod = "HEAD"
+        let (bytes, answer) = try await ask(request, follows: false)
+        bytes.task.cancel()
+        return try Release(status: answer.statusCode, location: answer.value(forHTTPHeaderField: "Location"), repository: repository)
     }
 
-    nonisolated private func fetch(_ request: URLRequest, limit: Int) async throws -> Data {
+    nonisolated private func ask(_ request: URLRequest, follows: Bool) async throws -> (URLSession.AsyncBytes, HTTPURLResponse) {
         var request = request
         // Otherwise an answer up to a minute old may come from the cache.
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.httpShouldHandleCookies = false
-        let (bytes, response) = try await session.bytes(for: request)
-        // Leaving early, for any reason, also ends the download.
-        defer { bytes.task.cancel() }
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw OopsError("GitHub did not answer.") }
-        return try await Data(bytes, limit: limit)
+        // A compressed answer would not have the size that Content-Length says.
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let (bytes, answer) = try await session.bytes(for: request, delegate: Redirects(follows: follows))
+        guard let answer = answer as? HTTPURLResponse else { throw OopsError("GitHub did not answer.") }
+        return (bytes, answer)
+    }
+
+    /// GitHub keeps downloads on another server. Oops goes there only over https.
+    private final class Redirects: NSObject, URLSessionTaskDelegate {
+        private let follows: Bool
+        init(follows: Bool) { self.follows = follows }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            follows && request.url?.scheme == "https" ? request : nil
+        }
     }
 
     /// Off the main thread, like `verify`: both take a while.
     nonisolated private func download(_ release: Release, to folder: URL) async throws -> URL {
-        let zip = try await fetch(URLRequest(url: release.zip), limit: release.size)
-        guard zip.count == release.size else { throw OopsError("The download failed.") }
+        let (bytes, answer) = try await ask(URLRequest(url: release.zip), follows: true)
+        // Leaving early, for any reason, also ends the download.
+        defer { bytes.task.cancel() }
+        guard answer.statusCode == 200 else { throw OopsError("GitHub did not answer.") }
+        let size = try Release.size(answer.value(forHTTPHeaderField: "Content-Length"))
+        let zip = try await Data(bytes, limit: size)
+        guard zip.count == size else { throw OopsError("The download failed.") }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appending(path: "Oops.zip")
         try zip.write(to: file)
