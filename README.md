@@ -8,7 +8,7 @@
 
 Like Terminal. Lock it to English, and every time you switch to it, just start typing.
 
-### [Download for Mac](https://github.com/arkonelizarov/oops/releases/latest/download/Oops.zip)
+### [Download for Mac](https://github.com/arkonelizarov/oops/releases/latest/download/Oops.dmg)
 
 <img src="docs/screenshot.png" width="420" alt="The Oops window: Terminal, Warp and Xcode are always in English, Notes always in Russian">
 
@@ -30,7 +30,8 @@ One small window in the menu bar, and no permissions to give.
 
 ## Get started
 
-1. [Download Oops](https://github.com/arkonelizarov/oops/releases/latest/download/Oops.zip), move it to Applications and open it.
+1. [Download Oops](https://github.com/arkonelizarov/oops/releases/latest/download/Oops.dmg), open it and drag Oops to Applications.
+   Then open Oops.
 2. Click **+**, find an app in the list and pick **EN** or **RU**.
 
 Oops needs a Mac with Apple silicon and macOS 14 or later.

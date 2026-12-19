@@ -11,7 +11,8 @@ final class OopsApp: NSObject, NSApplicationDelegate {
     private var watching: Set<AnyCancellable> = []
 
     static func main() {
-        guard OtherCopies.quit(oldID: AppModel.oldBundleID) else { return }
+        // With the old identifier macOS takes Oops for another app.
+        OneCopy.keep([AppModel.oldBundleID, Bundle.main.bundleIdentifier ?? ""])
         // Only now: the model reads and moves the settings when it is made.
         NSApplication.shared.delegate = shared
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -24,8 +25,7 @@ final class OopsApp: NSObject, NSApplicationDelegate {
             defer { model.closeList() }
             return model.choices != nil
         }
-        // Auto-launch may have been changed in System Settings meanwhile.
-        window.onOpen = { [model] in model.readAutoLaunch() }
+        window.onOpen = { [model] in model.windowOpens() }
         window.onClose = { [model] in
             model.closeList()
             model.clearMessage()

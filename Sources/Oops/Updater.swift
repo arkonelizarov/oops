@@ -162,9 +162,7 @@ final class Updater {
         try zip.write(to: file)
         let unpacked = folder.appending(path: "unpacked")
         try await Unpack.zip(file, to: unpacked, maxSize: Release.maxSize)
-        guard try FileManager.default.contentsOfDirectory(atPath: unpacked.path) == ["Oops.app"],
-              let app = Unpack.app(named: "Oops.app", in: unpacked) else { throw OopsError("The download is not an Oops app.") }
-        return app
+        return try Release.onlyApp(in: unpacked)
     }
 
     /// Same identifier, same team, Developer ID, notarized, every nested part intact, and the version

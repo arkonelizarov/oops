@@ -13,8 +13,9 @@ public enum LoginItemState: Sendable {
 
 public enum AutoLaunch {
     /// Only at the first start, and once more under the new name. After that the user decides, here or in System Settings.
-    public static func turnsOnAtStart(_ settings: some SettingsStore, after move: Move.Result) -> Bool {
-        settings.object(forKey: "autoLaunch") == nil && move != .failed
+    /// A start from a disk image does not count: at login the image would be gone.
+    public static func turnsOnAtStart(_ settings: some SettingsStore, after move: Move.Result, isReadOnly: Bool) -> Bool {
+        !isReadOnly && settings.object(forKey: "autoLaunch") == nil && move != .failed
     }
 
     /// Returns what to tell the user when macOS refuses, or nil.

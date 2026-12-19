@@ -1,22 +1,53 @@
 import Darwin
+import Foundation
 
-/// Which copy of the app stays when several run: macOS takes a copy in another folder for something else to open.
-public enum Copies {
-    /// The others that have to end, or nil if this one has to. The copy opened last stays, because a person just opened it.
-    /// Every copy comes to the same answer, so two that start together never end each other.
-    public static func ending(this: pid_t, others: [pid_t], started: (pid_t) -> Double? = started) -> [pid_t]? {
-        // Without a time, the process has just ended or belongs to another user of this Mac.
-        let others = others.compactMap { pid in started(pid).map { (time: $0, pid: pid) } }
-        guard let time = started(this) else { return others.map(\.pid) }
-        return others.allSatisfy { ($0.time, $0.pid) < (time, this) } ? others.map(\.pid) : nil
+/// One running copy of Oops. macOS lets a second one run if it lies in another folder, say in Downloads. Both would then
+/// argue about the layout and save their rules in the same place.
+public struct Copy: Equatable, Sendable {
+    public let pid: pid_t
+    /// In microseconds.
+    let started: UInt64
+
+    /// Nil if the process has ended or belongs to someone else on this Mac.
+    public init?(pid: pid_t) {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_uid == getuid() else { return nil }
+        self.init(pid: pid, started: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
     }
 
-    /// When this user's process started, in seconds since 1970.
-    public static func started(_ pid: pid_t) -> Double? {
-        var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
-        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
-        guard sysctl(&name, u_int(name.count), &info, &size, nil, 0) == 0, size > 0, info.kp_eproc.e_ucred.cr_uid == getuid() else { return nil }
-        let time = info.kp_proc.p_un.__p_starttime
-        return Double(time.tv_sec) + Double(time.tv_usec) / 1_000_000
+    init(pid: pid_t, started: UInt64) {
+        self.pid = pid
+        self.started = started
+    }
+
+    /// Compares the start as well, because macOS gives the number of an ended process to another one some day.
+    public var isRunning: Bool { Copy(pid: pid) == self }
+
+    private func isOlder(than other: Copy) -> Bool { (started, pid) < (other.started, other.pid) }
+
+    /// The copy that was started last stays: it is the one the person has just opened. Every copy comes to the same answer,
+    /// so even of copies that start at the same moment exactly one is left.
+    /// - Returns: the copies to quit, or nil if this one has to go itself.
+    public func toQuit(among others: [Copy]) -> [Copy]? {
+        let others = others.filter { $0 != self }
+        return others.allSatisfy { $0.isOlder(than: self) } ? others : nil
+    }
+
+    /// Asks all copies to quit, forces those that are still there after `patience`, and waits for them one more second.
+    /// - Returns: false if one is still running even then.
+    public static func quit(_ copies: [Copy], patience: Duration = .seconds(5), ask: (Copy) -> Void, force: (Copy) -> Void) -> Bool {
+        func areGone(within time: Duration) -> Bool {
+            let end = ContinuousClock.now + time
+            while copies.contains(where: \.isRunning) {
+                guard .now < end else { return false }
+                usleep(20_000)
+            }
+            return true
+        }
+        copies.forEach(ask)
+        if areGone(within: patience) { return true }
+        copies.filter(\.isRunning).forEach(force)
+        return areGone(within: .seconds(1))
     }
 }

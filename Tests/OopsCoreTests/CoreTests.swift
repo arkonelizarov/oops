@@ -445,19 +445,19 @@ final class AutoLaunchTests: XCTestCase {
 final class AutoLaunchAtStartTests: XCTestCase {
     func testTurnedOnOnceAndThenLeftAlone() {
         let store = FakeStore()
-        XCTAssertTrue(AutoLaunch.turnsOnAtStart(store, after: .nothing))
+        XCTAssertTrue(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: false))
         // An update starts Oops again, just as a restart does.
         for choice in [true, false] {
             store.set(choice, forKey: "autoLaunch")
-            XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing))
+            XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: false))
         }
     }
 
     func testNotTurnedOnWhenNobodyKnows() {
-        XCTAssertFalse(AutoLaunch.turnsOnAtStart(FakeStore(), after: .failed), "the old choice could not be read over yet")
+        XCTAssertFalse(AutoLaunch.turnsOnAtStart(FakeStore(), after: .failed, isReadOnly: false), "the old choice could not be read over yet")
         let new = FakeStore()
         XCTAssertEqual(Move.settings(from: FakeStore(["autoLaunch": true]), to: new), .moved)
-        XCTAssertFalse(AutoLaunch.turnsOnAtStart(new, after: .moved), "0.2.0 did not notice when it was turned off")
+        XCTAssertFalse(AutoLaunch.turnsOnAtStart(new, after: .moved, isReadOnly: false), "0.2.0 did not notice when it was turned off")
     }
 }
 
@@ -659,28 +659,96 @@ final class ReopenTests: XCTestCase {
     }
 }
 
-final class CopiesTests: XCTestCase {
-    private let started: [pid_t: Double] = [10: 100, 20: 200, 30: 300, 31: 300]
-
-    func testTheCopyOpenedLastStays() {
-        XCTAssertEqual(Copies.ending(this: 30, others: [10, 20]) { self.started[$0] }, [10, 20])
-        XCTAssertNil(Copies.ending(this: 20, others: [10, 30]) { self.started[$0] })
-        XCTAssertEqual(Copies.ending(this: 10, others: []) { self.started[$0] }, [])
+final class CopyTests: XCTestCase {
+    private func start(_ script: String) throws -> (process: Process, copy: Copy) {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(filePath: "/bin/sh")
+        process.arguments = ["-c", script + "; echo ready; while :; do /bin/sleep 0.1; done"]
+        process.standardOutput = output
+        try process.run()
+        addTeardownBlock { kill(process.processIdentifier, SIGKILL) }
+        XCTAssertEqual(output.fileHandleForReading.readData(ofLength: 5), Data("ready".utf8))
+        return (process, try XCTUnwrap(Copy(pid: process.processIdentifier)))
     }
 
-    /// However many start, and even in the same moment, exactly one stays, and it ends all the others.
-    func testExactlyOneStays() {
-        for running in [[10], [30, 31], [10, 20, 30, 31]] as [[pid_t]] {
-            let staying = running.compactMap { this in Copies.ending(this: this, others: running.filter { $0 != this }) { self.started[$0] } }
-            XCTAssertEqual(staying.count, 1)
-            XCTAssertEqual(staying.first?.count, running.count - 1)
+    func testTheCopyStartedLastStays() {
+        let first = Copy(pid: 900, started: 1), second = Copy(pid: 50, started: 2), third = Copy(pid: 60, started: 2)
+        XCTAssertEqual(first.toQuit(among: []), [])
+        XCTAssertEqual(first.toQuit(among: [first]), [], "macOS lists this copy too")
+        XCTAssertEqual(second.toQuit(among: [first, second]), [first])
+        XCTAssertNil(first.toQuit(among: [first, second]))
+        // Whatever they see of each other, in any order, exactly one stays.
+        let all = [first, second, third]
+        for copies in [all, all.reversed(), [second, third, first]] {
+            XCTAssertEqual(copies.filter { $0.toQuit(among: copies) != nil }, [third])
         }
+        XCTAssertEqual(third.toQuit(among: all), [first, second])
     }
 
-    func testAnEndedCopyAndOneOfAnotherUserDoNotCount() {
-        XCTAssertEqual(Copies.ending(this: 10, others: [99]) { self.started[$0] }, [])
-        // The first process of macOS belongs to root.
-        XCTAssertNil(Copies.started(1))
-        XCTAssertEqual(try XCTUnwrap(Copies.started(getpid())), Date().timeIntervalSince1970, accuracy: 3600)
+    func testReadsWhenAProcessWasStarted() throws {
+        let first = try start(":").copy, second = try start(":").copy
+        XCTAssertEqual(second.toQuit(among: [first, second]), [first])
+        XCTAssertNil(first.toQuit(among: [first, second]))
+        XCTAssertTrue(first.isRunning)
+        XCTAssertFalse(Copy(pid: first.pid, started: first.started - 1).isRunning, "another process with the same number")
+        XCTAssertNil(Copy(pid: 1), "not of this person")
+    }
+
+    func testAsksFirstAndForcesOnlyWhatStays() throws {
+        let polite = try start(":").copy, stubborn = try start("trap '' TERM").copy
+        var forced: [Copy] = []
+        XCTAssertTrue(Copy.quit([polite, stubborn], patience: .milliseconds(500), ask: { kill($0.pid, SIGTERM) }, force: {
+            forced.append($0)
+            kill($0.pid, SIGKILL)
+        }))
+        XCTAssertEqual(forced, [stubborn])
+        XCTAssertFalse(polite.isRunning || stubborn.isRunning)
+        XCTAssertTrue(Copy.quit([], ask: { _ in XCTFail() }, force: { _ in XCTFail() }))
+    }
+
+    func testDoesNotWaitForever() throws {
+        let copy = try start(":").copy, begin = ContinuousClock.now
+        XCTAssertFalse(Copy.quit([copy], patience: .milliseconds(200), ask: { _ in }, force: { _ in }))
+        XCTAssertLessThan(ContinuousClock.now - begin, .seconds(4))
+    }
+}
+
+final class PlaceTests: XCTestCase {
+    private func hdiutil(_ arguments: String...) throws {
+        let tool = Process()
+        tool.executableURL = URL(filePath: "/usr/bin/hdiutil")
+        tool.arguments = arguments + ["-quiet"]
+        try tool.run()
+        XCTAssertEqual(status(of: tool), 0, arguments[0])
+    }
+
+    /// A small image, opened inside a temporary folder and without Finder.
+    func testKnowsADiskImage() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "OopsTests-\(UUID().uuidString)")
+        let app = folder.appending(path: "source/Some.app"), image = folder.appending(path: "Some.dmg"), disk = folder.appending(path: "disk")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for new in [app, disk] { try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true) }
+        XCTAssertFalse(Place.isReadOnly(app))
+        XCTAssertFalse(Place.isReadOnly(folder.appending(path: "nowhere")))
+        try hdiutil("create", "-fs", "HFS+", "-srcfolder", app.deletingLastPathComponent().path, image.path)
+        try hdiutil("attach", image.path, "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", disk.path)
+        defer { try? hdiutil("detach", disk.path, "-force") }
+        XCTAssertTrue(Place.isReadOnly(disk.appending(path: "Some.app")))
+    }
+
+    func testAStartFromADiskImageDoesNotCountAsTheFirst() {
+        let store = FakeStore()
+        XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: true))
+        XCTAssertTrue(store.values.isEmpty)
+        XCTAssertTrue(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: false))
+        store.set(false, forKey: "autoLaunch")
+        for isReadOnly in [true, false] { XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: isReadOnly)) }
+    }
+
+    func testAsksToBeMovedUnlessThereIsSomethingMoreImportant() {
+        XCTAssertEqual(Place.message(nil, app: "Oops", isReadOnly: true), "Move Oops to Applications.")
+        XCTAssertEqual(Place.message("Something failed.", app: "Oops", isReadOnly: true), "Something failed.")
+        XCTAssertNil(Place.message(nil, app: "Oops", isReadOnly: false))
+        XCTAssertEqual(Place.message("Something failed.", app: "Oops", isReadOnly: false), "Something failed.")
     }
 }

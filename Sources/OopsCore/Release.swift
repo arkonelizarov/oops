@@ -43,6 +43,27 @@ public struct Release: Equatable, Sendable {
         return size
     }
 
+    /// The app itself and nothing next to it.
+    public static func onlyApp(in folder: URL) throws -> URL {
+        guard try names(in: folder) == ["Oops.app"], let app = Unpack.app(named: "Oops.app", in: folder) else {
+            throw OopsError("The download is not an Oops app.")
+        }
+        return app
+    }
+
+    /// Every name in a folder. Not `FileManager`: it does not tell about names that begin with "._".
+    private static func names(in folder: URL) throws -> [String] {
+        guard let stream = opendir(folder.path) else { throw OopsError("Could not read the download.") }
+        defer { closedir(stream) }
+        var names: [String] = []
+        while let entry = readdir(stream) {
+            names.append(withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+            })
+        }
+        return names.filter { $0 != "." && $0 != ".." }
+    }
+
     /// Read from the disk every time. `Bundle` remembers its first answer for a path.
     public static func version(of app: URL) -> Version? {
         guard let data = try? Data(contentsOf: app.appending(path: "Contents/Info.plist")),

@@ -28,6 +28,7 @@ final class AppModel: ObservableObject {
     /// The bundle identifier up to 0.2.2.
     static let oldBundleID = "com.arkonelizarov.oops"
     private let move: Move.Result
+    private let isReadOnly = Place.isReadOnly(Bundle.main.bundleURL)
     /// Opens the window of Oops.
     var showWindow: () -> Void = {}
     private static let damagedRules = "Your list of apps could not be read. Please add them again."
@@ -52,7 +53,7 @@ final class AppModel: ObservableObject {
 
     /// `mayRestart` says whether an update would disturb nobody.
     func start(mayRestart: @escaping @MainActor () -> Bool) {
-        if AutoLaunch.turnsOnAtStart(defaults, after: move) {
+        if AutoLaunch.turnsOnAtStart(defaults, after: move, isReadOnly: isReadOnly) {
             setAutoLaunch(true)
         } else {
             readAutoLaunch()
@@ -74,6 +75,12 @@ final class AppModel: ObservableObject {
                            object: nil, suspensionBehavior: .deliverImmediately)
         layouts = Keyboard.choices()
         activate(NSWorkspace.shared.frontmostApplication)
+    }
+
+    func windowOpens() {
+        // It may have been changed in System Settings meanwhile.
+        readAutoLaunch()
+        message = Place.message(message, app: "Oops", isReadOnly: isReadOnly)
     }
 
     // MARK: - What happens on the Mac

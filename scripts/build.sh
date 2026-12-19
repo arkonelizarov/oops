@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds Oops with Xcode. Needs XcodeGen and Config/Local.xcconfig with your developer team.
 # Usage: build.sh [--install] [--unsigned] | build.sh --test | build.sh --release [BUILD_SETTING=VALUE ...]
-# --release signs with Developer ID, has Apple notarize the app and writes build/Oops.zip for any Mac.
+# --release signs with Developer ID, has Apple notarize the app and writes build/Oops.dmg
+# for people and build/Oops.zip for updates, both with the same app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/Oops.iconset build/tools
@@ -24,7 +25,7 @@ fi
 if [[ ${1:-} == --release ]]; then
 	[[ -z $(git status --porcelain) ]] || { echo "Commit your changes first: a release is built from a commit." >&2; exit 1; }
 	archive=build/release.noindex/Oops.xcarchive
-	rm -rf build/release.noindex build/Oops.zip
+	rm -rf build/release.noindex build/Oops.zip build/Oops.dmg
 	mkdir -p build/release.noindex
 	xcodebuild archive -quiet -project Oops.xcodeproj -scheme Oops -configuration Release \
 		-destination "generic/platform=macOS" -derivedDataPath build/xcode.noindex -archivePath "$archive" \
@@ -44,6 +45,8 @@ if [[ ${1:-} == --release ]]; then
 			codesign --verify --deep --strict build/release.noindex/unzipped/Oops.app ||
 				{ rm build/Oops.zip; echo "The signature does not survive unzip." >&2; exit 1; }
 			echo "Ready: build/Oops.zip"
+			# The image itself is not signed: that needs a Developer ID certificate on this Mac. The app inside is.
+			scripts/dmg/dmg.sh build/release.noindex/app/Oops.app build/Oops.dmg
 			exit 0
 		fi
 		sleep 20

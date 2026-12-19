@@ -128,10 +128,11 @@ final class UpdateTests: XCTestCase {
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: contents.appending(path: "Info.plist"))
         try run("/usr/bin/codesign", "--force", "--sign", "-", app.path)
     }
-    private func run(_ tool: String, _ arguments: String...) throws {
+    private func run(_ tool: String, _ arguments: String..., in place: URL? = nil) throws {
         let process = Process()
         process.executableURL = URL(filePath: tool)
         process.arguments = arguments
+        process.currentDirectoryURL = place
         process.standardError = FileHandle.nullDevice
         try process.run()
         XCTAssertEqual(status(of: process), 0, tool)
@@ -144,7 +145,9 @@ final class UpdateTests: XCTestCase {
             let file = app.deletingLastPathComponent().appending(path: extra)
             try Data("extra".utf8).write(to: file)
             defer { try? FileManager.default.removeItem(at: file) }
-            try run("/usr/bin/ditto", "-c", "-k", "--norsrc", app.deletingLastPathComponent().path, zip.path)
+            try? FileManager.default.removeItem(at: zip)
+            // Not `ditto`: it would leave out names that begin with "._".
+            try run("/usr/bin/zip", "-q", "-r", zip.path, "Oops.app", extra, in: app.deletingLastPathComponent())
             return try Data(contentsOf: zip)
         }
         try run("/usr/bin/ditto", "-c", "-k", "--norsrc", "--keepParent", app.path, zip.path)
@@ -223,7 +226,7 @@ final class UpdateTests: XCTestCase {
     /// A file beside the app would otherwise be removed without a word, and the signature says nothing about it.
     func testAnArchiveWithSomethingExtraIsRefused() async throws {
         let updater = updater(), release = try Release(status: 302, location: "https://github.com/example/example/releases/tag/v0.2.0", repository: "example/example")
-        for extra in [nil, "Read me.txt"] {
+        for extra in [nil, "Read me.txt", "._hidden"] {
             try? FileManager.default.removeItem(at: folder.appending(path: "new"))
             let zip = try makeZip(version: "0.2.0", extra: extra), name = extra ?? "nothing extra"
             FakeGitHub.answers = ["Oops.zip": .data(zip, length: zip.count)]
