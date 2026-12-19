@@ -563,7 +563,7 @@ final class ReleaseTests: XCTestCase {
                          "https://github.com/a/b/releases/tag/0.2.0", page + "/", page + "/x", page + "/../v9", page + "?x=1", page + "#x", page + " "] {
             XCTAssertThrowsError(try release(location), location ?? "nothing")
         }
-        for version in ["", "latest", "v1", "1.", "1..2", "-1", "+1", "01.2", "1.2-beta", "1.2.3.4.5", "١.٢", "99999999999999999999"] {
+        for version in ["", "latest", "v1", "1", "1.0", "1.0.0.0", "1.", "1..2", "-1", "+1", "01.2", "1.2-beta", "1.2.3.4.5", "١.٢", "99999999999999999999"] {
             XCTAssertThrowsError(try release("https://github.com/a/b/releases/tag/v" + version), version)
         }
         for status in [200, 301, 303, 307, 403, 404, 500] { XCTAssertThrowsError(try release(page, status: status), "\(status)") }
@@ -618,7 +618,7 @@ final class ReleaseTests: XCTestCase {
 
 final class ReopenTests: XCTestCase {
     /// Runs the script with a stand-in for `open` that starts Oops only at the given try.
-    private func reopen(startsAt start: Int) throws -> (opened: [String], status: Int32) {
+    private func reopen(startsAt start: Int) throws -> (opened: [String], status: Int32?) {
         let folder = FileManager.default.temporaryDirectory.appending(path: "OopsTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -641,9 +641,9 @@ final class ReopenTests: XCTestCase {
         shell.arguments = ["-c", Reopen.script(open: "'\(open.path)'", isRunning: "test -e '\(running.path)'"),
                            "/My Apps/Oops.app", String(ending.processIdentifier), "--quietly"]
         try shell.run()
-        shell.waitUntilExit()
+        let status = status(of: shell)
         let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
-        return (lines, shell.terminationStatus)
+        return (lines, status)
     }
 
     func testOpensTheNewCopyOnceAfterTheOldOneIsGone() throws {
@@ -656,5 +656,31 @@ final class ReopenTests: XCTestCase {
         let result = try reopen(startsAt: 2)
         XCTAssertEqual(result.opened.count, 2)
         XCTAssertEqual(result.status, 0)
+    }
+}
+
+final class CopiesTests: XCTestCase {
+    private let started: [pid_t: Double] = [10: 100, 20: 200, 30: 300, 31: 300]
+
+    func testTheCopyOpenedLastStays() {
+        XCTAssertEqual(Copies.ending(this: 30, others: [10, 20]) { self.started[$0] }, [10, 20])
+        XCTAssertNil(Copies.ending(this: 20, others: [10, 30]) { self.started[$0] })
+        XCTAssertEqual(Copies.ending(this: 10, others: []) { self.started[$0] }, [])
+    }
+
+    /// However many start, and even in the same moment, exactly one stays, and it ends all the others.
+    func testExactlyOneStays() {
+        for running in [[10], [30, 31], [10, 20, 30, 31]] as [[pid_t]] {
+            let staying = running.compactMap { this in Copies.ending(this: this, others: running.filter { $0 != this }) { self.started[$0] } }
+            XCTAssertEqual(staying.count, 1)
+            XCTAssertEqual(staying.first?.count, running.count - 1)
+        }
+    }
+
+    func testAnEndedCopyAndOneOfAnotherUserDoNotCount() {
+        XCTAssertEqual(Copies.ending(this: 10, others: [99]) { self.started[$0] }, [])
+        // The first process of macOS belongs to root.
+        XCTAssertNil(Copies.started(1))
+        XCTAssertEqual(try XCTUnwrap(Copies.started(getpid())), Date().timeIntervalSince1970, accuracy: 3600)
     }
 }

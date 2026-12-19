@@ -59,6 +59,9 @@ final class Updater {
         self.mayRestart = mayRestart
     }
 
+    /// Someone may have replaced the app by hand since this copy started.
+    private var newest: Version { max(current, Release.version(of: installed) ?? current) }
+
     /// Looks for a newer release right now and installs it.
     func check() async {
         guard !repository.isEmpty, !team.isEmpty, isEnabled(), !isRunning else { return }
@@ -70,7 +73,7 @@ final class Updater {
         defer { Unpack.remove(folder) }
         do {
             let release = try await latestRelease()
-            if current < release.version {
+            if newest < release.version {
                 // Also when macOS runs a fresh download from a read-only place.
                 guard FileManager.default.isWritableFile(atPath: installed.deletingLastPathComponent().path) else {
                     onNote("Move Oops to Applications to update")
@@ -80,7 +83,7 @@ final class Updater {
                 let app = try await download(release, to: folder)
                 try await verify(app, version: release.version)
                 try await whenUnused(check: { try await verify(app, version: release.version) }, install: {
-                    try install(app)
+                    guard try install(app, version: release.version) else { return }
                     // Quitting skips the usual cleanup.
                     Unpack.remove(folder)
                     NSApp.terminate(nil)
@@ -146,7 +149,7 @@ final class Updater {
     }
 
     /// Off the main thread, like `verify`: both take a while.
-    nonisolated private func download(_ release: Release, to folder: URL) async throws -> URL {
+    nonisolated func download(_ release: Release, to folder: URL) async throws -> URL {
         let (bytes, answer) = try await ask(URLRequest(url: release.zip), follows: true)
         // Leaving early, for any reason, also ends the download.
         defer { bytes.task.cancel() }
@@ -159,7 +162,8 @@ final class Updater {
         try zip.write(to: file)
         let unpacked = folder.appending(path: "unpacked")
         try await Unpack.zip(file, to: unpacked, maxSize: Release.maxSize)
-        guard let app = Unpack.app(named: "Oops.app", in: unpacked) else { throw OopsError("The download is not an Oops app.") }
+        guard try FileManager.default.contentsOfDirectory(atPath: unpacked.path) == ["Oops.app"],
+              let app = Unpack.app(named: "Oops.app", in: unpacked) else { throw OopsError("The download is not an Oops app.") }
         return app
     }
 
@@ -181,11 +185,14 @@ final class Updater {
     }
 
     /// Swaps the app in place and has the new copy opened quietly, once this one is gone.
-    func install(_ app: URL) throws {
+    /// Returns false, and changes nothing, if the installed copy is not older any more.
+    func install(_ app: URL, version: Version) throws -> Bool {
+        guard newest < version else { return false }
         _ = try FileManager.default.replaceItemAt(installed, withItemAt: app)
         let reopen = Process()
         reopen.executableURL = URL(filePath: "/bin/sh")
         reopen.arguments = ["-c", Reopen.script(), installed.path, String(ProcessInfo.processInfo.processIdentifier), Self.quietly]
         try reopen.run()
+        return true
     }
 }

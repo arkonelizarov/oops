@@ -1,7 +1,7 @@
 import OopsCore
 import SwiftUI
 
-enum FooterItem { case launch, update, quit }
+enum FooterItem { case add, launch, update, quit }
 
 struct PanelView: View {
     @ObservedObject var model: AppModel
@@ -72,9 +72,9 @@ struct PanelView: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(.primary)
                 .disabled(model.layouts.isEmpty)
-                .help("Add an app")
+                .onHover { hover(.add, $0) }
                 .accessibilityLabel("Add an app")
-            Spacer().overlay(alignment: .trailing) { tip }
+            Spacer().overlay(alignment: hovered == .add ? .leading : .trailing) { tip }
             // 16 points between the icons: each has 5 more on every side to click.
             HStack(spacing: 6) {
                 button(.launch, model.autoLaunch ? .launchOn : .launchOff, isOn: model.autoLaunch) { model.setAutoLaunch(!model.autoLaunch) }
@@ -109,7 +109,9 @@ struct PanelView: View {
         if let tipText {
             Text(tipText)
                 .font(.caption)
-                .fixedSize()
+                // A long one takes two lines, so it stays beside the icons.
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
@@ -122,6 +124,7 @@ struct PanelView: View {
 
     private var tipText: String? {
         switch hovered {
+        case .add: "Add an app"
         case .launch: "Auto-launch \(model.autoLaunch ? "on" : "off")"
         case .update where model.autoUpdate && model.updateNote != nil: model.updateNote
         case .update: "Auto-update \(model.autoUpdate ? "on" : "off"), \(version)"
@@ -164,7 +167,7 @@ private struct RuleRow: View {
         let layout = Binding(get: { rule.layout }, set: { model.set($0, for: rule) })
         if Layout.haveShortNames(model.layouts) {
             Picker("Layout for \(rule.name)", selection: layout) {
-                ForEach(model.layouts) { Text($0.language.uppercased()).help($0.name).tag($0.id) }
+                ForEach(model.layouts) { Text($0.language.uppercased()).tag($0.id) }
             }
             .pickerStyle(.segmented)
         } else {

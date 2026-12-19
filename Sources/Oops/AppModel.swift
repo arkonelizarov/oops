@@ -28,6 +28,8 @@ final class AppModel: ObservableObject {
     /// The bundle identifier up to 0.2.2.
     static let oldBundleID = "com.arkonelizarov.oops"
     private let move: Move.Result
+    /// Opens the window of Oops.
+    var showWindow: () -> Void = {}
     private static let damagedRules = "Your list of apps could not be read. Please add them again."
 
     private let defaults: UserDefaults
@@ -93,7 +95,7 @@ final class AppModel: ObservableObject {
         if let id = app?.bundleIdentifier, ignored.contains(id) { return }
         front = app.flatMap { app in app.bundleIdentifier.map { AppInfo(id: $0, name: app.localizedName ?? $0) } }
         obey(keeper.activated(app?.bundleIdentifier, situation()))
-        keepChecking(atLeast: 0.6)
+        keepChecking(atLeast: Keeper.settling)
     }
 
     private func obey(_ action: Keeper.Action) {
@@ -115,7 +117,7 @@ final class AppModel: ObservableObject {
             var passed = 0.0
             while true {
                 // A panel or a password field may stay for long.
-                let pause = passed < 0.6 ? 0.1 : passed < 10 ? 0.25 : 1
+                let pause = passed < Keeper.settling ? 0.1 : passed < 10 ? 0.25 : 1
                 try? await Task.sleep(for: .seconds(pause))
                 guard !Task.isCancelled, let self else { return }
                 passed += pause
@@ -179,6 +181,8 @@ final class AppModel: ObservableObject {
     /// For apps outside the usual folders.
     func chooseApp() {
         closeList()
+        // The panel takes the keyboard, which closes the window of Oops. Without it nobody would see what came of the choice.
+        defer { showWindow() }
         let panel = NSOpenPanel()
         panel.title = "Choose an App"
         panel.prompt = "Add"
@@ -205,6 +209,7 @@ final class AppModel: ObservableObject {
 
     private func save(_ new: [Rule]) {
         rules = new
+        // Encoding a few strings cannot fail.
         defaults.set(try? JSONEncoder().encode(new), forKey: "rules")
         obey(keeper.rulesChanged(Rule.table(new), situation()))
     }

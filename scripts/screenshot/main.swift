@@ -1,4 +1,4 @@
-// Usage: screenshot OUTPUT.png [empty] [off] [list] [tip] [message] [damaged] [dark]. Draws the panel with a soft shadow. Built and run by scripts/screenshot.sh.
+// Usage: screenshot OUTPUT.png [empty] [off] [list] [tip] [tip-add] [tip-move] [message] [damaged] [dark]. Draws the panel with a soft shadow. Built and run by scripts/screenshot.sh.
 import AppKit
 import SwiftUI
 
@@ -22,7 +22,8 @@ MainActor.assumeIsolated {
     AppModel.isPicking = CommandLine.arguments.contains("list")
     AppModel.isOff = CommandLine.arguments.contains("off")
     AppModel.isEmpty = CommandLine.arguments.contains("empty")
-    let view = NSHostingView(rootView: PanelView(model: AppModel(), hovered: CommandLine.arguments.contains("tip") ? .launch : nil).environment(\.controlActiveState, .key))
+    let hovered: FooterItem? = CommandLine.arguments.contains("tip") ? .launch : CommandLine.arguments.contains("tip-add") ? .add : CommandLine.arguments.contains("tip-move") ? .update : nil
+    let view = NSHostingView(rootView: PanelView(model: AppModel(), hovered: hovered).environment(\.controlActiveState, .key))
     view.frame = NSRect(origin: .zero, size: view.fittingSize)
     let window = KeyWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
     window.contentView = view
@@ -48,7 +49,7 @@ MainActor.assumeIsolated {
     let context = NSGraphicsContext(bitmapImageRep: out)!
     NSGraphicsContext.current = context
     let rect = NSRect(x: margin, y: margin, width: size.width, height: size.height)
-    let shape = NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14)
+    let shape = NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12)
     context.cgContext.saveGState()
     context.cgContext.setShadow(offset: CGSize(width: 0, height: -16), blur: 40, color: NSColor.black.withAlphaComponent(0.35).cgColor)
     NSColor.windowBackgroundColor.set()

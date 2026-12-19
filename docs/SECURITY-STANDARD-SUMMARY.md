@@ -25,7 +25,8 @@ The details are in [SECURITY-STANDARD.md](SECURITY-STANDARD.md).
 ## 3. What is stored
 
 - 3.1. The layout you chose for each app, the layout of all other apps, and the settings of Oops.
-- 3.2. There is no history of when you used what.
+- 3.2. Rules that could not be read are put aside on your Mac, not deleted.
+- 3.3. There is no history of when you used what.
 
 ## 4. Permissions
 

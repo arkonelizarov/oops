@@ -90,14 +90,14 @@ final class MenuWindow: NSObject, NSWindowDelegate {
         hide()
     }
 
-    private static let shape = RoundedRectangle(cornerRadius: 14)
+    private static let shape = RoundedRectangle(cornerRadius: 12)
 
     /// Under the icon and inside the screen. The top edge stays where it is when the height changes.
     private func place(_ size: NSSize) {
         guard let icon = item.button?.window, size.width > 0, size.height > 0 else { return }
         let screen = (icon.screen ?? .main)?.visibleFrame ?? icon.frame
-        let x = max(min(icon.frame.minX, screen.maxX - size.width - 8), screen.minX + 8)
-        panel.setFrame(NSRect(x: x, y: icon.frame.minY - 4 - size.height, width: size.width, height: size.height), display: true)
+        let x = max(min(icon.frame.midX - size.width / 2, screen.maxX - size.width - 8), screen.minX + 8)
+        panel.setFrame(NSRect(x: x, y: icon.frame.minY - 6 - size.height, width: size.width, height: size.height), display: true)
         panel.invalidateShadow()
     }
 

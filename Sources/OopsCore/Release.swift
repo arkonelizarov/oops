@@ -29,7 +29,7 @@ public struct Release: Equatable, Sendable {
         let start = "https://github.com/\(repository)/releases/tag/v"
         guard status == 302, let location, location.hasPrefix(start) else { throw OopsError("GitHub named no release.") }
         let name = String(location.dropFirst(start.count))
-        guard let version = Version(name), version.description == name,
+        guard let version = Version(name), version.parts.count == 3, version.description == name,
               let zip = URL(string: "https://github.com/\(repository)/releases/download/v\(version)/Oops.zip") else {
             throw OopsError("GitHub named no release.")
         }

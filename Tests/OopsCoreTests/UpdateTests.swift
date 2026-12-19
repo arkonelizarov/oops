@@ -34,12 +34,21 @@ struct Random: RandomNumberGenerator {
     }
 }
 
+/// Waits for a helper to end, but not for ever, and returns its status. Not `waitUntilExit`: after an `await` it sometimes never returned.
+func status(of process: Process, within limit: TimeInterval = 60) -> Int32? {
+    let end = Date(timeIntervalSinceNow: limit)
+    while process.isRunning, Date() < end { usleep(5_000) }
+    if process.isRunning { kill(process.processIdentifier, SIGKILL); return nil }
+    return process.terminationStatus
+}
+
 /// GitHub, without the network. Answers by the last part of the address.
 private final class FakeGitHub: URLProtocol {
     enum Answer {
         /// With nil for the length, the answer does not say how long it is.
         case data(Data, length: Int?), cutOff(Data, length: Int), moved(String), status(Int), offline
     }
+    // Safe: a test writes these only while no request runs, and an updater asks one thing at a time.
     nonisolated(unsafe) static var answers: [String: Answer] = [:]
     nonisolated(unsafe) static var requests: [URLRequest] = []
 
@@ -106,7 +115,7 @@ final class UpdateTests: XCTestCase {
             forget.standardOutput = FileHandle.nullDevice
             forget.standardError = FileHandle.nullDevice
             try forget.run()
-            forget.waitUntilExit()
+            _ = status(of: forget)
         }
         try FileManager.default.removeItem(at: folder)
     }
@@ -125,13 +134,19 @@ final class UpdateTests: XCTestCase {
         process.arguments = arguments
         process.standardError = FileHandle.nullDevice
         try process.run()
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0, tool)
+        XCTAssertEqual(status(of: process), 0, tool)
     }
     /// An update that is fine in every way, except that Apple and Oops's developer never signed it.
-    private func makeZip(version: String) throws -> Data {
+    private func makeZip(version: String, extra: String? = nil) throws -> Data {
         let app = folder.appending(path: "new/Oops.app"), zip = folder.appending(path: "new.zip")
         try makeApp(app, version: version)
+        if let extra {
+            let file = app.deletingLastPathComponent().appending(path: extra)
+            try Data("extra".utf8).write(to: file)
+            defer { try? FileManager.default.removeItem(at: file) }
+            try run("/usr/bin/ditto", "-c", "-k", "--norsrc", app.deletingLastPathComponent().path, zip.path)
+            return try Data(contentsOf: zip)
+        }
         try run("/usr/bin/ditto", "-c", "-k", "--norsrc", "--keepParent", app.path, zip.path)
         return try Data(contentsOf: zip)
     }
@@ -190,6 +205,35 @@ final class UpdateTests: XCTestCase {
         }
     }
 
+    /// Someone put a newer copy in place by hand, while this one kept running.
+    func testACopyReplacedByHandIsNotReplacedByAnOlderOne() async throws {
+        let app = folder.appending(path: "new/Oops.app")
+        try makeApp(app, version: "0.2.0")
+        for version in ["0.2.0", "0.3.0"] {
+            try FileManager.default.removeItem(at: installed)
+            try makeApp(installed, version: version)
+            FakeGitHub.answers = ["latest": release("0.2.0")]
+            let notes = await notes()
+            XCTAssertEqual(notes, ["Checking…", "Up to date · 0.1.0"])
+            XCTAssertFalse(try updater().install(app, version: Version("0.2.0")!))
+            XCTAssertEqual(Release.version(of: installed), Version(version))
+        }
+    }
+
+    /// A file beside the app would otherwise be removed without a word, and the signature says nothing about it.
+    func testAnArchiveWithSomethingExtraIsRefused() async throws {
+        let updater = updater(), release = try Release(status: 302, location: "https://github.com/example/example/releases/tag/v0.2.0", repository: "example/example")
+        for extra in [nil, "Read me.txt"] {
+            try? FileManager.default.removeItem(at: folder.appending(path: "new"))
+            let zip = try makeZip(version: "0.2.0", extra: extra), name = extra ?? "nothing extra"
+            FakeGitHub.answers = ["Oops.zip": .data(zip, length: zip.count)]
+            do {
+                _ = try await updater.download(release, to: folder.appending(path: "download " + name))
+                XCTAssertNil(extra)
+            } catch { XCTAssertNotNil(extra, "\(error)") }
+        }
+    }
+
     func testABadUpdateLeavesTheInstalledCopy() async throws {
         let zip = try makeZip(version: "0.2.0")
         let newer = release("0.2.0"), updating = ["Updating to 0.2.0…"], server = "https://example.com/file"
@@ -233,12 +277,12 @@ final class UpdateTests: XCTestCase {
     }
 
     func testAFailedSwapLeavesTheInstalledCopy() throws {
-        XCTAssertThrowsError(try updater().install(folder.appending(path: "nowhere/Oops.app")))
+        XCTAssertThrowsError(try updater().install(folder.appending(path: "nowhere/Oops.app"), version: Version("0.2.0")!))
         let app = folder.appending(path: "new/Oops.app"), applications = installed.deletingLastPathComponent().path
         try makeApp(app, version: "0.2.0")
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: applications)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: applications) }
-        XCTAssertThrowsError(try updater().install(app))
+        XCTAssertThrowsError(try updater().install(app, version: Version("0.2.0")!))
         XCTAssertEqual(Release.version(of: installed), Version("0.1.0"))
         try run("/usr/bin/codesign", "--verify", "--strict", installed.path)
     }
@@ -263,7 +307,7 @@ final class UnpackTests: XCTestCase {
         pack.executableURL = URL(filePath: "/usr/bin/ditto")
         pack.arguments = ["-c", "-k", "--norsrc", "--noextattr", "--keepParent", source.path, zip.path]
         try pack.run()
-        pack.waitUntilExit()
+        XCTAssertEqual(status(of: pack), 0)
         return zip
     }
     private func run(_ tool: String, _ arguments: String..., in place: URL? = nil) throws {
@@ -272,8 +316,7 @@ final class UnpackTests: XCTestCase {
         process.arguments = arguments
         process.currentDirectoryURL = place
         try process.run()
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0, tool)
+        XCTAssertEqual(status(of: process), 0, tool)
     }
     private func fails(_ expected: Unpack.Failure, _ work: () async throws -> Void) async {
         do {

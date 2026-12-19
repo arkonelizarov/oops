@@ -44,11 +44,16 @@ locked until the next start. After an update, a short `/bin/sh` script waits for
 | Whether Oops opens at login | macOS |
 | An update on its way | A temporary folder, removed afterwards |
 
+Only your own account can read and write the settings file (`0600`, set by macOS). It has no time limit: it stays until you delete it, also
+after Oops is gone, so that a new installation finds your rules. Time Machine copies it along with the rest of `~/Library/Preferences`.
+Temporary folders are not copied.
+
 **Network.** The app asks `github.com` where `releases/latest` leads and takes the version from there. The address of the download it
 makes itself, and GitHub may send it on to its own server. Nothing else. The GitHub API is not used: it answers only 60 times an hour for
 everyone behind one address.
 
-**From start to end.** A copy with the old bundle identifier is asked to quit, settings move over once, and Auto-launch is turned on the
+**From start to end.** Only one copy runs: the one opened last stays and ends the others,
+also one with the old bundle identifier. Then settings move over once, and Auto-launch is turned on the
 first time. Then Oops listens for changes of app and layout, and looks for an update after a minute and every hour. Quitting leaves the
 layout as it is.
 
@@ -57,7 +62,7 @@ layout as it is.
 | From | Checked in |
 | --- | --- |
 | GitHub's answer | `Release.swift` |
-| The download | `Unpack.swift`, then `Signature.swift` and the version, twice, in `Updater.swift` |
+| The download | `Unpack.swift`, then `Signature.swift` and the version, twice, in `Updater.swift`. Anything beside the app is refused |
 | Saved settings | `Rule.load` in `Layout.swift`, `Move.swift` |
 
 **Decisions that are hard to undo.**

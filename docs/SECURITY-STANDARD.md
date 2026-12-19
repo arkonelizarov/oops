@@ -43,6 +43,7 @@ The details of Oops. The short version is in [SECURITY-STANDARD-SUMMARY.md](SECU
 
 - 5.1. Your rules: the app and its layout.
 - 5.2. The layout of all other apps, and the settings of Oops.
+- 5.3. Rules that could not be read. They are put aside in the same settings file and never overwritten or sent anywhere.
 
 ## 6. Network connections beyond the common ones
 

@@ -11,19 +11,11 @@ final class OopsApp: NSObject, NSApplicationDelegate {
     private var watching: Set<AnyCancellable> = []
 
     static func main() {
-        quitOldCopy()
+        guard OtherCopies.quit(oldID: AppModel.oldBundleID) else { return }
         // Only now: the model reads and moves the settings when it is made.
         NSApplication.shared.delegate = shared
         NSApplication.shared.setActivationPolicy(.accessory)
         NSApplication.shared.run()
-    }
-
-    /// For macOS a copy with the old bundle identifier is another app, so both could run and argue about the layout.
-    private static func quitOldCopy() {
-        let old = NSRunningApplication.runningApplications(withBundleIdentifier: AppModel.oldBundleID)
-        old.forEach { $0.terminate() }
-        let deadline = Date(timeIntervalSinceNow: 3)
-        while old.contains(where: { !$0.isTerminated }), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -41,6 +33,7 @@ final class OopsApp: NSObject, NSApplicationDelegate {
         // Both tell about a change just before it happens.
         model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.moveLogo() }.store(in: &watching)
         motion.$pose.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.showLogo() }.store(in: &watching)
+        model.showWindow = { [window] in window.open() }
         let isQuiet = startedQuietly
         model.start(mayRestart: { [window] in window.mayRestart })
         moveLogo()
