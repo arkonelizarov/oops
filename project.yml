@@ -38,7 +38,8 @@ targets:
   OopsCoreTests:
     type: bundle.unit-test
     platform: macOS
-    sources: [Tests/OopsCoreTests]
+    # The updater is compiled into the tests; the windows are not.
+    sources: [Tests/OopsCoreTests, Sources/Oops/Updater.swift]
     dependencies: [{ target: OopsCore }]
     settings: { base: { GENERATE_INFOPLIST_FILE: YES, CODE_SIGN_STYLE: Manual, CODE_SIGN_IDENTITY: "-", DEVELOPMENT_TEAM: "" } }
 schemes:

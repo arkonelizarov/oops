@@ -16,7 +16,7 @@ public struct Release: Equatable, Sendable {
     public let version: Version
     public let zip: URL
     public let size: Int
-    /// Oops is about 1 MB. Anything far larger is not Oops.
+    /// Oops is under 1 MB, packed or not. Anything far larger is not Oops.
     public static let maxSize = 50_000_000
 
     public init(json: Data) throws {

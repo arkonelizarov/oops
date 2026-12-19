@@ -40,6 +40,11 @@ public struct Rule: Codable, Identifiable, Equatable, Sendable {
         self.layout = layout
     }
 
+    /// The saved rules. Damaged ones count as none.
+    public static func read(_ data: Data?) -> [Rule] {
+        data.flatMap { try? JSONDecoder().decode([Rule].self, from: $0) } ?? []
+    }
+
     /// The rules as the keeper needs them. With duplicates, the last one counts.
     public static func table(_ rules: [Rule]) -> [String: String] {
         Dictionary(rules.map { ($0.app, $0.layout) }) { $1 }

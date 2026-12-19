@@ -12,6 +12,11 @@ public enum LoginItemState: Sendable {
 }
 
 public enum AutoLaunch {
+    /// Only at the first start, and once more under the new name. After that the user decides, here or in System Settings.
+    public static func turnsOnAtStart(_ settings: some SettingsStore, after move: Move.Result) -> Bool {
+        settings.object(forKey: "autoLaunch") == nil && move != .failed
+    }
+
     /// Returns what to tell the user when macOS refuses, or nil.
     public static func set(_ on: Bool, _ item: some LoginItem, app: String) -> String? {
         var hasFailed = false
