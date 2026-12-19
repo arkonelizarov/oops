@@ -419,7 +419,7 @@ final class AutoLaunchTests: XCTestCase {
         XCTAssertNil(AutoLaunch.set(false, item, app: "Oops"))
         XCTAssertEqual(item.state, .off)
         XCTAssertNil(AutoLaunch.set(false, item, app: "Oops"))
-        XCTAssertEqual(item.calls, 2)
+        XCTAssertEqual(item.calls, 4, "turned on anew the second time")
     }
 
     func testSaysWhereToAllowIt() {
@@ -745,10 +745,45 @@ final class PlaceTests: XCTestCase {
         for isReadOnly in [true, false] { XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: isReadOnly)) }
     }
 
+    func testTurningItOnFromADiskImageCountsOnlyAfterTheMove() {
+        for earlier in [nil, true, false] as [Bool?] {
+            let store = FakeStore([Move.unknownLogin: true])
+            store.values["autoLaunch"] = earlier
+            AutoLaunch.remember(true, in: store, isReadOnly: true)
+            XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: true))
+            XCTAssertTrue(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: false), "a new login item is needed")
+            XCTAssertNil(store.values[Move.unknownLogin])
+
+            AutoLaunch.remember(false, in: store, isReadOnly: true)
+            XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: false), "turned off stays off")
+        }
+        let store = FakeStore()
+        for on in [true, false] {
+            AutoLaunch.remember(on, in: store, isReadOnly: false)
+            XCTAssertEqual(store.values["autoLaunch"] as? Bool, on)
+        }
+    }
+
     func testAsksToBeMovedUnlessThereIsSomethingMoreImportant() {
         XCTAssertEqual(Place.message(nil, app: "Oops", isReadOnly: true), "Move Oops to Applications.")
         XCTAssertEqual(Place.message("Something failed.", app: "Oops", isReadOnly: true), "Something failed.")
         XCTAssertNil(Place.message(nil, app: "Oops", isReadOnly: false))
         XCTAssertEqual(Place.message("Something failed.", app: "Oops", isReadOnly: false), "Something failed.")
+    }
+}
+
+final class NoticeTests: XCTestCase {
+    func testEachNoticeWaitsUntilItWasReallyShown() {
+        let store = FakeStore([Rule.damaged: true, Move.unknownLogin: true])
+        XCTAssertEqual(Notice.waiting(in: store), Notice.damagedRules)
+        Notice.seen(Notice.damagedRules, in: store)
+        // The window opens again, from a disk image or after a wrong choice, and says something else.
+        for other in [Place.message(nil, app: "Oops", isReadOnly: true), "A language cannot be locked to this app", nil] {
+            Notice.seen(other, in: store)
+            XCTAssertEqual(Notice.waiting(in: store), Notice.unknownLogin)
+        }
+        Notice.seen(Notice.unknownLogin, in: store)
+        XCTAssertNil(Notice.waiting(in: store))
+        XCTAssertTrue(store.values.isEmpty)
     }
 }

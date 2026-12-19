@@ -18,12 +18,20 @@ public enum AutoLaunch {
         !isReadOnly && settings.object(forKey: "autoLaunch") == nil && move != .failed
     }
 
+    /// Saves what the person chose. Turned on from a disk image, it is not saved: the login item may lead to the image, so the first
+    /// start from Applications has to make a new one.
+    public static func remember(_ on: Bool, in settings: some SettingsStore, isReadOnly: Bool) {
+        if on, isReadOnly { settings.removeObject(forKey: "autoLaunch") } else { settings.set(on, forKey: "autoLaunch") }
+        settings.removeObject(forKey: Move.unknownLogin)
+    }
+
     /// Returns what to tell the user when macOS refuses, or nil.
     public static func set(_ on: Bool, _ item: some LoginItem, app: String) -> String? {
         var hasFailed = false
         do {
-            if on, item.state != .on { try item.turnOn() }
-            if !on, item.state == .on { try item.turnOff() }
+            // Also before turning it on: a login item that is there already may lead to a disk image that was ejected.
+            if item.state == .on { try item.turnOff() }
+            if on { try item.turnOn() }
         } catch {
             hasFailed = true
         }

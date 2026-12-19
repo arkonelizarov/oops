@@ -31,7 +31,6 @@ final class AppModel: ObservableObject {
     private let isReadOnly = Place.isReadOnly(Bundle.main.bundleURL)
     /// Opens the window of Oops.
     var showWindow: () -> Void = {}
-    private static let damagedRules = "Your list of apps could not be read. Please add them again."
 
     private let defaults: UserDefaults
     private let updater: Updater
@@ -58,8 +57,7 @@ final class AppModel: ObservableObject {
         } else {
             readAutoLaunch()
         }
-        if defaults.bool(forKey: Move.unknownLogin) { message = "Turn on Auto-launch to keep your layouts after a restart." }
-        if defaults.bool(forKey: Rule.damaged) { message = Self.damagedRules }
+        if let notice = Notice.waiting(in: defaults) { message = notice }
         updater.onNote = { [weak self] in self?.updateNote = $0 }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false },
                       mayRestart: mayRestart)
@@ -224,8 +222,7 @@ final class AppModel: ObservableObject {
     // MARK: - Auto-launch
 
     func setAutoLaunch(_ on: Bool) {
-        defaults.set(on, forKey: "autoLaunch")
-        defaults.removeObject(forKey: Move.unknownLogin)
+        AutoLaunch.remember(on, in: defaults, isReadOnly: isReadOnly)
         message = AutoLaunch.set(on, MainApp(), app: "Oops")
         readAutoLaunch()
     }
@@ -237,7 +234,7 @@ final class AppModel: ObservableObject {
 
     /// The window closed or shows the list, so the user has seen the message.
     func clearMessage() {
-        if message != nil { defaults.removeObject(forKey: message == Self.damagedRules ? Rule.damaged : Move.unknownLogin) }
+        Notice.seen(message, in: defaults)
         message = nil
     }
 
