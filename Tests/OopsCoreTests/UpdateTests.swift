@@ -79,6 +79,16 @@ final class UpdateTests: XCTestCase {
     }
     override func tearDown() async throws {
         FakeGitHub.answers = [:]
+        // macOS may have noticed the made-up apps, and must not keep them in mind. If it has not, this fails, and that is fine.
+        for app in [installed, folder.appending(path: "new/Oops.app")] {
+            let forget = Process()
+            forget.executableURL = URL(filePath: "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister")
+            forget.arguments = ["-u", app.path]
+            forget.standardOutput = FileHandle.nullDevice
+            forget.standardError = FileHandle.nullDevice
+            try forget.run()
+            forget.waitUntilExit()
+        }
         try FileManager.default.removeItem(at: folder)
     }
 
@@ -212,14 +222,9 @@ final class UnpackTests: XCTestCase {
         folder = FileManager.default.temporaryDirectory.appending(path: "OopsTests-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
-    override func tearDownWithError() throws {
-        // A damaged archive may hold a folder that nobody may open, and so nobody could remove it.
-        let allow = Process()
-        allow.executableURL = URL(filePath: "/bin/chmod")
-        allow.arguments = ["-R", "u+rwX", folder.path]
-        try allow.run()
-        allow.waitUntilExit()
-        try FileManager.default.removeItem(at: folder)
+    override func tearDown() {
+        Unpack.remove(folder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
     }
 
     private func makeZip(bytes: Int) throws -> URL {
@@ -272,6 +277,17 @@ final class UnpackTests: XCTestCase {
             XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "outside.txt").path))
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outside.path), [])
         }
+    }
+
+    func testAClosedFolderIsRefusedAndRemoved() async throws {
+        // "Some.app/closed" may be written to but not read, with a file in it.
+        let text = "UEsDBBQAAAAAAABgk10AAAAAAAAAAAAAAAAJAAAAU29tZS5hcHAvUEsDBBQAAAAAAABgk10AAAAAAAAAAAAAAAAQAAAAU29tZS5hcHAvY2xvc2VkL1BLAwQUAAAACAAAYJNdAlMvlyQAAAAgTgAAEwAAAFNvbWUuYXBwL2Nsb3NlZC9iaWftwTEBAAAAwqD1T20ND6AAAAAAAAAAAAAAAAAAAAAAAAAAeDBQSwECFAMUAAAAAAAAYJNdAAAAAAAAAAAAAAAACQAAAAAAAAAAABAA7UEAAAAAU29tZS5hcHAvUEsBAhQDFAAAAAAAAGCTXQAAAAAAAAAAAAAAABAAAAAAAAAAAAAQAMBAJwAAAFNvbWUuYXBwL2Nsb3NlZC9QSwECFAMUAAAACAAAYJNdAlMvlyQAAAAgTgAAEwAAAAAAAAAAAAAApIFVAAAAU29tZS5hcHAvY2xvc2VkL2JpZ1BLBQYAAAAAAwADALYAAACqAAAAAAA="
+        let zip = folder.appending(path: "closed.zip"), unpacked = folder.appending(path: "closed")
+        try XCTUnwrap(Data(base64Encoded: text)).write(to: zip)
+        await fails(.damaged) { try await Unpack.zip(zip, to: unpacked, maxSize: 1_000_000) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unpacked.path))
+        Unpack.remove(unpacked)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: unpacked.path))
     }
 
     func testALinkWithTheNameOfTheAppIsNotTheApp() throws {

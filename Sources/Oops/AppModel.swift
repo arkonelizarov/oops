@@ -28,6 +28,7 @@ final class AppModel: ObservableObject {
     /// The bundle identifier up to 0.2.2.
     static let oldBundleID = "com.arkonelizarov.oops"
     private let move: Move.Result
+    private static let damagedRules = "Your list of apps could not be read. Please add them again."
 
     private let defaults: UserDefaults
     private let updater: Updater
@@ -39,7 +40,7 @@ final class AppModel: ObservableObject {
         self.defaults = defaults
         move = UserDefaults(suiteName: Self.oldBundleID).map { Move.settings(from: $0, to: defaults) } ?? .nothing
         if move == .failed { NSLog("Oops could not move its settings and will try again at the next start") }
-        let saved = Rule.read(defaults.data(forKey: "rules"))
+        let saved = Rule.load(from: defaults)
         rules = saved
         keeper = Keeper(rules: Rule.table(saved), free: defaults.string(forKey: "free"))
         autoUpdate = defaults.object(forKey: "autoUpdate") as? Bool ?? true
@@ -55,6 +56,7 @@ final class AppModel: ObservableObject {
             readAutoLaunch()
         }
         if defaults.bool(forKey: Move.unknownLogin) { message = "Turn on Auto-launch to keep your layouts after a restart." }
+        if defaults.bool(forKey: Rule.damaged) { message = Self.damagedRules }
         updater.onNote = { [weak self] in self?.updateNote = $0 }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false },
                       mayRestart: mayRestart)
@@ -134,7 +136,7 @@ final class AppModel: ObservableObject {
 
     /// Shows every app without a rule: the recommended ones, the one in front, the open ones, then the rest.
     func openList() {
-        message = nil
+        clearMessage()
         choices = []
         Task {
             let installed = await Task.detached { AppList.installed() }.value
@@ -221,9 +223,9 @@ final class AppModel: ObservableObject {
         if autoLaunch != isOn { autoLaunch = isOn }
     }
 
-    /// The window closed, so the user has seen the message.
+    /// The window closed or shows the list, so the user has seen the message.
     func clearMessage() {
-        if message != nil { defaults.removeObject(forKey: Move.unknownLogin) }
+        if message != nil { defaults.removeObject(forKey: message == Self.damagedRules ? Rule.damaged : Move.unknownLogin) }
         message = nil
     }
 

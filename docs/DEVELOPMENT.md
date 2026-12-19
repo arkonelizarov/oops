@@ -39,6 +39,7 @@ locked until the next start. After an update, a short `/bin/sh` script waits for
 | What | Where |
 | --- | --- |
 | Rules: app, its name and layout, in JSON | `UserDefaults`, `~/Library/Preferences/co.superdone.oops.plist` |
+| Damaged rules, put aside and never overwritten | The same file |
 | The layout of all other apps, Auto-update, what was last chosen for Auto-launch | The same file |
 | Whether Oops opens at login | macOS |
 | An update on its way | A temporary folder, removed afterwards |
@@ -55,7 +56,7 @@ layout as it is.
 | --- | --- |
 | GitHub's answer | `Release.swift` |
 | The download | `Unpack.swift`, then `Signature.swift` and the version, twice, in `Updater.swift` |
-| Saved settings | `Rule.read` in `Layout.swift`, `Move.swift` |
+| Saved settings | `Rule.load` in `Layout.swift`, `Move.swift` |
 
 **Decisions that are hard to undo.**
 

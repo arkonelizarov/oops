@@ -5,6 +5,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/Oops.iconset build/tools
+# macOS may know only the Oops in Applications. At login it could otherwise open one of these copies instead.
+forget_copies() {
+	local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+	find "$PWD/build" -name Oops.app -prune -exec "$lsregister" -u {} \; >/dev/null 2>&1 || true
+}
+trap forget_copies EXIT
 
 swiftc -swift-version 6 -parse-as-library -o build/tools/icon Sources/Oops/Logo.swift scripts/icon.swift
 build/tools/icon build/Oops.iconset
@@ -51,8 +57,6 @@ signing=()
 xcodebuild build -quiet -project Oops.xcodeproj -scheme Oops -configuration Release \
 	-destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode.noindex ${signing[@]+"${signing[@]}"}
 app=build/xcode.noindex/Build/Products/Release/Oops.app
-# Keep this working copy out of Spotlight and "Open With".
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/$app" || true
 echo "Built: $app"
 
 if [[ " $* " == *" --install "* ]]; then

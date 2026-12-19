@@ -66,7 +66,7 @@ final class Updater {
         clearing?.cancel()
         onNote("Checking…")
         let folder = FileManager.default.temporaryDirectory.appending(path: "Oops-update-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { Unpack.remove(folder) }
         do {
             let release = try await latestRelease()
             if current < release.version {
@@ -81,7 +81,7 @@ final class Updater {
                 try await whenUnused(check: { try await verify(app, version: release.version) }, install: {
                     try install(app)
                     // Quitting skips the usual cleanup.
-                    try? FileManager.default.removeItem(at: folder)
+                    Unpack.remove(folder)
                     NSApp.terminate(nil)
                 })
                 onNote(nil)
