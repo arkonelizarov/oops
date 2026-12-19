@@ -240,6 +240,29 @@ final class KeeperTests: XCTestCase {
         XCTAssertEqual(mac.s.current, en)
     }
 
+    /// Whatever happens, an app with a rule ends up in its layout, and nothing is ever selected that macOS would refuse.
+    func testRandomEventsNeverBeatARule() {
+        var random = Random.fresh()
+        for _ in 0..<500 {
+            let rules = ["warp": en, "word": ru]
+            var mac = Mac(rules, current: [en, ru, ja].randomElement(using: &random)!)
+            for _ in 0..<40 {
+                let count = mac.selected.count
+                switch Int.random(in: 0..<5, using: &random) {
+                case 0: mac.open(["warp", "word", "notes", nil].randomElement(using: &random)!)
+                case 1: mac.press((mac.s.isSecure ? [en] : [en, ru, ja]).randomElement(using: &random)!)
+                case 2: mac.s.isSecure.toggle()
+                case 3: mac.s.isPanelOpen.toggle()
+                default: mac.wait(.random(in: 0...1, using: &random))
+                }
+                if mac.s.isSecure { XCTAssertTrue(mac.selected.dropFirst(count).allSatisfy { $0 == en }, random.note) }
+            }
+            (mac.s.isSecure, mac.s.isPanelOpen) = (false, false)
+            mac.wait(1)
+            if let app = mac.keeper.front, let layout = rules[app] { XCTAssertEqual(mac.s.current, layout, random.note) }
+        }
+    }
+
     func testAppWithoutABundleID() {
         var mac = Mac(["warp": en])
         mac.open("warp")
@@ -269,9 +292,26 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(Rule.table(rules), ["dev.warp": "b"])
     }
 
-    func testVersions() {
+    /// As every version since 0.1.0 has written them.
+    func testRulesOfAnEarlierVersionAreRead() {
+        let saved = Data(#"[{"app":"dev.warp","name":"Warp","layout":"com.apple.keylayout.ABC"}]"#.utf8)
+        XCTAssertEqual(Rule.read(saved), [Rule(app: "dev.warp", name: "Warp", layout: "com.apple.keylayout.ABC")])
+    }
+
+    func testMissingOrDamagedRulesCountAsNone() throws {
+        XCTAssertEqual(Rule.read(nil), [])
+        for text in ["", "{}", "[{\"app\":1}]", "[{\"app\":\"a\"}]"] { XCTAssertEqual(Rule.read(Data(text.utf8)), [], text) }
+        let good = try JSONEncoder().encode([Rule(app: "a", name: "A", layout: "b"), Rule(app: "c", name: "C", layout: "d")])
+        var random = Random.fresh()
+        for _ in 0..<2000 { XCTAssertLessThanOrEqual(Rule.read(random.damage(good)).count, 2, random.note) }
+    }
+
+    func testVersions() throws {
         XCTAssertTrue(Version("0.9")! < Version("v0.10")!)
-        XCTAssertNil(Version("new"))
+        XCTAssertEqual(Version("v0.2"), Version("0.2.0"))
+        XCTAssertFalse(Version("0.2.3")! < Version("0.2.3")!)
+        XCTAssertFalse(Version("0.2.3")! < Version("0.2.2")!)
+        for text in ["new", "", "v", "1.", ".1", "1..2", "-1", "1.2.3.4.5", "1.2-beta", "99999999999999999999"] { XCTAssertNil(Version(text), text) }
     }
 }
 
@@ -372,6 +412,25 @@ final class AutoLaunchTests: XCTestCase {
         off.fails = true
         XCTAssertEqual(AutoLaunch.set(true, off, app: "Oops"), "Could not change Auto-launch.")
         XCTAssertEqual(AutoLaunch.set(false, on, app: "Oops"), "Could not change Auto-launch.")
+    }
+}
+
+final class AutoLaunchAtStartTests: XCTestCase {
+    func testTurnedOnOnceAndThenLeftAlone() {
+        let store = FakeStore()
+        XCTAssertTrue(AutoLaunch.turnsOnAtStart(store, after: .nothing))
+        // An update starts Oops again, just as a restart does.
+        for choice in [true, false] {
+            store.set(choice, forKey: "autoLaunch")
+            XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing))
+        }
+    }
+
+    func testNotTurnedOnWhenNobodyKnows() {
+        XCTAssertFalse(AutoLaunch.turnsOnAtStart(FakeStore(), after: .failed), "the old choice could not be read over yet")
+        let new = FakeStore()
+        XCTAssertEqual(Move.settings(from: FakeStore(["autoLaunch": true]), to: new), .moved)
+        XCTAssertFalse(AutoLaunch.turnsOnAtStart(new, after: .moved), "0.2.0 did not notice when it was turned off")
     }
 }
 
@@ -477,6 +536,17 @@ final class ReleaseTests: XCTestCase {
         XCTAssertThrowsError(try release(size: 0))
         XCTAssertThrowsError(try release(size: Release.maxSize + 1))
         XCTAssertThrowsError(try Release(json: Data("<html>".utf8)))
+    }
+
+    /// Any answer is either a release within the limits or refused.
+    func testRandomAnswersAreReadOrRefused() {
+        let good = Data(#"{"tag_name":"v0.2.0","assets":[{"name":"Oops.zip","size":900000,"browser_download_url":"https://github.com/a/b/Oops.zip"}]}"#.utf8)
+        var random = Random.fresh()
+        for _ in 0..<5000 {
+            guard let release = try? Release(json: random.damage(good)) else { continue }
+            XCTAssertTrue((1...Release.maxSize).contains(release.size), random.note)
+            XCTAssertEqual(release.zip.scheme, "https", random.note)
+        }
     }
 
     func testStopsReadingAnAnswerThatIsTooLong() async throws {

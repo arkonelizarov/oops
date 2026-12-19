@@ -39,7 +39,7 @@ final class AppModel: ObservableObject {
         self.defaults = defaults
         move = UserDefaults(suiteName: Self.oldBundleID).map { Move.settings(from: $0, to: defaults) } ?? .nothing
         if move == .failed { NSLog("Oops could not move its settings and will try again at the next start") }
-        let saved = defaults.data(forKey: "rules").flatMap { try? JSONDecoder().decode([Rule].self, from: $0) } ?? []
+        let saved = Rule.read(defaults.data(forKey: "rules"))
         rules = saved
         keeper = Keeper(rules: Rule.table(saved), free: defaults.string(forKey: "free"))
         autoUpdate = defaults.object(forKey: "autoUpdate") as? Bool ?? true
@@ -49,8 +49,7 @@ final class AppModel: ObservableObject {
 
     /// `mayRestart` says whether an update would disturb nobody.
     func start(mayRestart: @escaping @MainActor () -> Bool) {
-        if defaults.object(forKey: "autoLaunch") == nil, move != .failed {
-            // Only once, and once more under the new name. After that the user decides, here or in System Settings.
+        if AutoLaunch.turnsOnAtStart(defaults, after: move) {
             setAutoLaunch(true)
         } else {
             readAutoLaunch()

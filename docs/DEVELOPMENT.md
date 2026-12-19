@@ -10,6 +10,60 @@ You need Xcode and `brew install xcodegen`. Put your team into `Config/Local.xcc
 | `scripts/screenshot.sh` | Draws the pictures in `docs`, after a build. |
 | `scripts/build.sh --release` | Signs, notarizes and writes `build/Oops.zip`. |
 
+## Architecture
+
+Oops is one app in the menu bar. It has no helper, no library from others and no special rights.
+
+```mermaid
+flowchart LR
+    macOS -- "app in front, layout changed" --> Model["AppModel"]
+    Person --> Window["MenuWindow, PanelView"] --> Model
+    Model -- "what happened" --> Keeper["Keeper<br>decides"]
+    Keeper -- "what to do" --> Model
+    Model --> Keyboard["Keyboard<br>selects the layout"] --> macOS
+    Model --> Updater -- "new releases" --> GitHub
+```
+
+**Parts.** The window knows the model, the model knows the core, and the core knows neither.
+
+| Part | What it does |
+| --- | --- |
+| `Sources/Oops` | The icon, the window, talking to macOS, and updates |
+| `Sources/OopsCore` | Everything that can be decided and tested without a window: rules, settings, checks of a download |
+
+**Processes.** The person or macOS at login starts the app, with the person's own rights. If it ends, layouts simply stop being
+locked until the next start. After an update, a short `/bin/sh` script waits for the old copy to end and opens the new one.
+
+**Data.** Only the app reads it.
+
+| What | Where |
+| --- | --- |
+| Rules: app, its name and layout, in JSON | `UserDefaults`, `~/Library/Preferences/co.superdone.oops.plist` |
+| The layout of all other apps, Auto-update, what was last chosen for Auto-launch | The same file |
+| Whether Oops opens at login | macOS |
+| An update on its way | A temporary folder, removed afterwards |
+
+**Network.** The app asks `api.github.com` for the latest release and downloads it from GitHub. Nothing else.
+
+**From start to end.** A copy with the old bundle identifier is asked to quit, settings move over once, and Auto-launch is turned on the
+first time. Then Oops listens for changes of app and layout, and looks for an update after a minute and every hour. Quitting leaves the
+layout as it is.
+
+**Where data from others is checked.**
+
+| From | Checked in |
+| --- | --- |
+| GitHub's answer | `Release.swift` |
+| The download | `Unpack.swift`, then `Signature.swift` and the version, twice, in `Updater.swift` |
+| Saved settings | `Rule.read` in `Layout.swift`, `Move.swift` |
+
+**Decisions that are hard to undo.**
+
+- Text Input Sources and not watching keys: it needs no permission. The price is that a wrong layout is put right a moment later, not prevented.
+- Rules hold the identifier of a layout and not a language, because one language can have several layouts. A removed layout means no rule.
+- The bundle identifier changed once, in 0.2.3. Only 0.2.1 and 0.2.2 accept
+  an update with the new one. Anyone with an older version has to download Oops once by hand.
+
 ## How it works
 
 `Keeper` decides, `AppModel` listens to macOS and obeys, `Keyboard` talks to Text Input Sources.
