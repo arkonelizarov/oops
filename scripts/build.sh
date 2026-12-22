@@ -35,10 +35,11 @@ fi
 if [[ ${1:-} == --release ]]; then
 	[[ -z $(git status --porcelain) ]] || { echo "Commit your changes first: a release is built from a commit." >&2; exit 1; }
 	build_number() { sed -n 's/^ *CURRENT_PROJECT_VERSION: *"\([0-9]*\)".*/\1/p'; }
-	last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+	# The build number counts releases: one more than the releases before it, each of which has a tag.
 	number=$(build_number <project.yml)
-	[[ -z $last || $number -gt $(git show "$last:project.yml" | build_number) ]] ||
-		{ echo "Raise CURRENT_PROJECT_VERSION in project.yml: $last already has $number." >&2; exit 1; }
+	releases=$(git tag --list 'v*' | wc -l | tr -d ' ')
+	[[ $number == $((releases + 1)) ]] ||
+		{ echo "Set CURRENT_PROJECT_VERSION in project.yml to $((releases + 1)): this is release $((releases + 1))." >&2; exit 1; }
 	archive=build/release.noindex/Oops.xcarchive
 	rm -rf build/release.noindex build/Oops.zip build/Oops.dmg
 	mkdir -p build/release.noindex

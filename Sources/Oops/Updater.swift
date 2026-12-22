@@ -3,13 +3,14 @@ import Security
 import OopsCore
 
 /// Installs new releases from GitHub by itself. A download is used only if it is signed with the
-/// same team's Developer ID, notarized by Apple and newer than this copy; otherwise it is ignored.
+/// same team's Developer ID, notarized by Apple and newer than this copy in both version and build number;
+/// otherwise it is ignored.
 @MainActor
 final class Updater {
     private let repository: String
     private let team: String
     private let bundleID: String
-    private let current: Version
+    private let current: Build
     /// The app that an update replaces: this one, except in tests.
     private let installed: URL
     /// Tells the new copy that an update opened it, not a person.
@@ -23,12 +24,12 @@ final class Updater {
     var onNote: (String?) -> Void = { _ in }
 
     init(repository: String, team: String, bundleID: String = Bundle.main.bundleIdentifier ?? "",
-         current: Version? = Version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""),
+         current: Build? = Build.current,
          installed: URL = Bundle.main.bundleURL, network: URLSessionConfiguration = Updater.network) {
         self.repository = repository
         self.team = team
         self.bundleID = bundleID
-        self.current = current ?? Version("0")!
+        self.current = current ?? Build(version: Version("0")!, number: 0)
         self.installed = installed
         session = URLSession(configuration: network)
     }
@@ -60,7 +61,7 @@ final class Updater {
     }
 
     /// Someone may have replaced the app by hand since this copy started.
-    private var newest: Version { max(current, Release.version(of: installed) ?? current) }
+    private var newest: Build { Release.build(of: installed).map { Build.newest(current, $0) } ?? current }
 
     /// Looks for a newer release right now and installs it.
     func check() async {
@@ -73,7 +74,7 @@ final class Updater {
         defer { Unpack.remove(folder) }
         do {
             let release = try await latestRelease()
-            if newest < release.version {
+            if newest.version < release.version {
                 // Also when macOS runs a fresh download from a read-only place.
                 guard FileManager.default.isWritableFile(atPath: installed.deletingLastPathComponent().path) else {
                     onNote("Move Oops to Applications to update")
@@ -82,6 +83,7 @@ final class Updater {
                 onNote("Updating to \(release.version)…")
                 let app = try await download(release, to: folder)
                 try await verify(app, version: release.version)
+                guard Release.build(of: app)?.isNewer(than: newest) == true else { throw OopsError("The download is not newer than this copy.") }
                 try await whenUnused(check: { try await verify(app, version: release.version) }, install: {
                     guard try install(app, version: release.version) else { return }
                     // Quitting skips the usual cleanup.
@@ -183,9 +185,10 @@ final class Updater {
     }
 
     /// Swaps the app in place and has the new copy opened quietly, once this one is gone.
-    /// Returns false, and changes nothing, if the installed copy is not older any more.
+    /// Returns false, and changes nothing, if the installed copy is not older any more, in version and build number.
     func install(_ app: URL, version: Version) throws -> Bool {
-        guard newest < version else { return false }
+        guard let build = Release.build(of: app), build.version == version else { throw OopsError("The download is not the expected version.") }
+        guard build.isNewer(than: newest) else { return false }
         _ = try FileManager.default.replaceItemAt(installed, withItemAt: app)
         let reopen = Process()
         reopen.executableURL = URL(filePath: "/bin/sh")
