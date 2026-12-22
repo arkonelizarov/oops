@@ -34,10 +34,23 @@ struct Random: RandomNumberGenerator {
     }
 }
 
-/// GitHub, without the network.
+/// Waits for a helper to end, but not for ever, and returns its status. Not `waitUntilExit`: after an `await` it sometimes never returned.
+func status(of process: Process, within limit: TimeInterval = 60) -> Int32? {
+    let end = Date(timeIntervalSinceNow: limit)
+    while process.isRunning, Date() < end { usleep(5_000) }
+    if process.isRunning { kill(process.processIdentifier, SIGKILL); return nil }
+    return process.terminationStatus
+}
+
+/// GitHub, without the network. Answers by the last part of the address.
 private final class FakeGitHub: URLProtocol {
-    enum Answer { case data(Data), cutOff(Data), offline }
+    enum Answer {
+        /// With nil for the length, the answer does not say how long it is.
+        case data(Data, length: Int?), cutOff(Data, length: Int), moved(String), status(Int), offline
+    }
+    // Safe: a test writes these only while no request runs, and an updater asks one thing at a time.
     nonisolated(unsafe) static var answers: [String: Answer] = [:]
+    nonisolated(unsafe) static var requests: [URLRequest] = []
 
     static var network: URLSessionConfiguration {
         let configuration = Updater.network
@@ -50,17 +63,32 @@ private final class FakeGitHub: URLProtocol {
     override func stopLoading() {}
     override func startLoading() {
         let url = request.url!
-        func send(_ data: Data) {
-            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        Self.requests.append(request)
+        func answer(_ status: Int, _ fields: [String: String] = [:]) -> HTTPURLResponse {
+            HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: fields)!
+        }
+        func send(_ answer: HTTPURLResponse, _ data: Data = Data()) {
+            client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
         }
         switch Self.answers[url.lastPathComponent] ?? .offline {
-        case .data(let data):
-            send(data)
+        case .data(let data, let length):
+            send(answer(200, length.map { ["Content-Length": "\($0)"] } ?? [:]), data)
             client?.urlProtocolDidFinishLoading(self)
-        case .cutOff(let data):
-            send(data)
+        case .cutOff(let data, let length):
+            send(answer(200, ["Content-Length": "\(length)"]), data)
             client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+        case .moved(let location):
+            var next = request
+            next.url = URL(string: location)
+            let moved = answer(302, ["Location": location])
+            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: moved)
+            // Whoever does not follow gets this answer itself. Without its end, they would wait for ever.
+            send(moved)
+            client?.urlProtocolDidFinishLoading(self)
+        case .status(let status):
+            send(answer(status))
+            client?.urlProtocolDidFinishLoading(self)
         case .offline:
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
         }
@@ -87,7 +115,7 @@ final class UpdateTests: XCTestCase {
             forget.standardOutput = FileHandle.nullDevice
             forget.standardError = FileHandle.nullDevice
             try forget.run()
-            forget.waitUntilExit()
+            _ = status(of: forget)
         }
         try FileManager.default.removeItem(at: folder)
     }
@@ -100,19 +128,28 @@ final class UpdateTests: XCTestCase {
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: contents.appending(path: "Info.plist"))
         try run("/usr/bin/codesign", "--force", "--sign", "-", app.path)
     }
-    private func run(_ tool: String, _ arguments: String...) throws {
+    private func run(_ tool: String, _ arguments: String..., in place: URL? = nil) throws {
         let process = Process()
         process.executableURL = URL(filePath: tool)
         process.arguments = arguments
+        process.currentDirectoryURL = place
         process.standardError = FileHandle.nullDevice
         try process.run()
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0, tool)
+        XCTAssertEqual(status(of: process), 0, tool)
     }
     /// An update that is fine in every way, except that Apple and Oops's developer never signed it.
-    private func makeZip(version: String) throws -> Data {
+    private func makeZip(version: String, extra: String? = nil) throws -> Data {
         let app = folder.appending(path: "new/Oops.app"), zip = folder.appending(path: "new.zip")
         try makeApp(app, version: version)
+        if let extra {
+            let file = app.deletingLastPathComponent().appending(path: extra)
+            try Data("extra".utf8).write(to: file)
+            defer { try? FileManager.default.removeItem(at: file) }
+            try? FileManager.default.removeItem(at: zip)
+            // Not `ditto`: it would leave out names that begin with "._".
+            try run("/usr/bin/zip", "-q", "-r", zip.path, "Oops.app", extra, in: app.deletingLastPathComponent())
+            return try Data(contentsOf: zip)
+        }
         try run("/usr/bin/ditto", "-c", "-k", "--norsrc", "--keepParent", app.path, zip.path)
         return try Data(contentsOf: zip)
     }
@@ -122,9 +159,7 @@ final class UpdateTests: XCTestCase {
         updater.allow(isEnabled: { true }, mayRestart: { true })
         return updater
     }
-    private func release(_ version: String, size: Int) -> FakeGitHub.Answer {
-        .data(Data(#"{"tag_name":"v\#(version)","assets":[{"name":"Oops.zip","size":\#(size),"browser_download_url":"https://example.com/Oops.zip"}]}"#.utf8))
-    }
+    private func release(_ version: String) -> FakeGitHub.Answer { .moved("https://github.com/example/example/releases/tag/v" + version) }
     private func notes() async -> [String] {
         let updater = updater()
         var notes: [String] = []
@@ -167,37 +202,77 @@ final class UpdateTests: XCTestCase {
 
     func testOnlyANewerReleaseIsLoaded() async throws {
         for version in ["0.1.0", "0.0.9"] {
-            FakeGitHub.answers = ["latest": release(version, size: 10)]
+            FakeGitHub.answers = ["latest": release(version)]
             let notes = await notes()
             XCTAssertEqual(notes, ["Checking…", "Up to date · 0.1.0"])
         }
     }
 
+    /// Someone put a newer copy in place by hand, while this one kept running.
+    func testACopyReplacedByHandIsNotReplacedByAnOlderOne() async throws {
+        let app = folder.appending(path: "new/Oops.app")
+        try makeApp(app, version: "0.2.0")
+        for version in ["0.2.0", "0.3.0"] {
+            try FileManager.default.removeItem(at: installed)
+            try makeApp(installed, version: version)
+            FakeGitHub.answers = ["latest": release("0.2.0")]
+            let notes = await notes()
+            XCTAssertEqual(notes, ["Checking…", "Up to date · 0.1.0"])
+            XCTAssertFalse(try updater().install(app, version: Version("0.2.0")!))
+            XCTAssertEqual(Release.version(of: installed), Version(version))
+        }
+    }
+
+    /// A file beside the app would otherwise be removed without a word, and the signature says nothing about it.
+    func testAnArchiveWithSomethingExtraIsRefused() async throws {
+        let updater = updater(), release = try Release(status: 302, location: "https://github.com/example/example/releases/tag/v0.2.0", repository: "example/example")
+        for extra in [nil, "Read me.txt", "._hidden"] {
+            try? FileManager.default.removeItem(at: folder.appending(path: "new"))
+            let zip = try makeZip(version: "0.2.0", extra: extra), name = extra ?? "nothing extra"
+            FakeGitHub.answers = ["Oops.zip": .data(zip, length: zip.count)]
+            do {
+                _ = try await updater.download(release, to: folder.appending(path: "download " + name))
+                XCTAssertNil(extra)
+            } catch { XCTAssertNotNil(extra, "\(error)") }
+        }
+    }
+
     func testABadUpdateLeavesTheInstalledCopy() async throws {
         let zip = try makeZip(version: "0.2.0")
-        let newer = release("0.2.0", size: zip.count)
+        let newer = release("0.2.0"), updating = ["Updating to 0.2.0…"], server = "https://example.com/file"
         let cases: [(String, [String: FakeGitHub.Answer], [String])] = [
             ("offline", [:], []),
-            ("not a release", ["latest": .data(Data("<html>".utf8))], []),
-            ("offline during the download", ["latest": newer], ["Updating to 0.2.0…"]),
-            ("cut off", ["latest": newer, "Oops.zip": .cutOff(zip.prefix(200))], ["Updating to 0.2.0…"]),
-            ("too short", ["latest": newer, "Oops.zip": .data(zip.dropLast())], ["Updating to 0.2.0…"]),
-            ("longer than promised", ["latest": newer, "Oops.zip": .data(zip + [0])], ["Updating to 0.2.0…"]),
-            ("not a zip", ["latest": release("0.2.0", size: 6), "Oops.zip": .data(Data("no zip".utf8))], ["Updating to 0.2.0…"]),
-            ("not signed by the developer", ["latest": newer, "Oops.zip": .data(zip)], ["Updating to 0.2.0…"]),
+            ("no release", ["latest": .status(404)], []),
+            ("too many questions", ["latest": .status(403)], []),
+            ("a page instead of a release", ["latest": .data(Data("<html>".utf8), length: 6)], []),
+            ("another owner", ["latest": .moved("https://github.com/else/example/releases/tag/v0.2.0")], []),
+            ("offline during the download", ["latest": newer], updating),
+            ("no archive", ["latest": newer, "Oops.zip": .status(404)], updating),
+            ("cut off", ["latest": newer, "Oops.zip": .cutOff(zip.prefix(200), length: zip.count)], updating),
+            ("no size", ["latest": newer, "Oops.zip": .data(zip, length: nil)], updating),
+            ("too large", ["latest": newer, "Oops.zip": .data(zip, length: Release.maxSize + 1)], updating),
+            ("too short", ["latest": newer, "Oops.zip": .data(zip.dropLast(), length: zip.count)], updating),
+            ("longer than promised", ["latest": newer, "Oops.zip": .data(zip + [0], length: zip.count)], updating),
+            ("sent on without https", ["latest": newer, "Oops.zip": .moved("http://example.com/file"), "file": .data(zip, length: zip.count)], updating),
+            ("not a zip", ["latest": newer, "Oops.zip": .data(Data("no zip".utf8), length: 6)], updating),
+            ("not signed by the developer", ["latest": newer, "Oops.zip": .moved(server), "file": .data(zip, length: zip.count)], updating),
         ]
         for (name, answers, between) in cases {
-            FakeGitHub.answers = answers
+            (FakeGitHub.answers, FakeGitHub.requests) = (answers, [])
             let notes = await notes()
             XCTAssertEqual(notes, ["Checking…"] + between + ["Could not update"], name)
             XCTAssertEqual(Release.version(of: installed), Version("0.1.0"), name)
+            XCTAssertTrue(FakeGitHub.requests.allSatisfy { $0.url?.scheme == "https" }, name)
         }
+        // The last one went all the way: the page, the archive and the server GitHub sent it on to.
+        XCTAssertEqual(FakeGitHub.requests.map { "\($0.httpMethod ?? "") \($0.url?.absoluteString ?? "")" },
+                       ["HEAD https://github.com/example/example/releases/latest", "GET https://github.com/example/example/releases/download/v0.2.0/Oops.zip", "GET " + server])
         try run("/usr/bin/codesign", "--verify", "--strict", installed.path)
     }
 
     func testAnUpdateNeedsAFolderItCanWriteTo() async throws {
         let applications = installed.deletingLastPathComponent().path
-        FakeGitHub.answers = ["latest": release("0.2.0", size: 10)]
+        FakeGitHub.answers = ["latest": release("0.2.0")]
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: applications)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: applications) }
         let notes = await notes()
@@ -205,12 +280,12 @@ final class UpdateTests: XCTestCase {
     }
 
     func testAFailedSwapLeavesTheInstalledCopy() throws {
-        XCTAssertThrowsError(try updater().install(folder.appending(path: "nowhere/Oops.app")))
+        XCTAssertThrowsError(try updater().install(folder.appending(path: "nowhere/Oops.app"), version: Version("0.2.0")!))
         let app = folder.appending(path: "new/Oops.app"), applications = installed.deletingLastPathComponent().path
         try makeApp(app, version: "0.2.0")
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: applications)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: applications) }
-        XCTAssertThrowsError(try updater().install(app))
+        XCTAssertThrowsError(try updater().install(app, version: Version("0.2.0")!))
         XCTAssertEqual(Release.version(of: installed), Version("0.1.0"))
         try run("/usr/bin/codesign", "--verify", "--strict", installed.path)
     }
@@ -233,10 +308,18 @@ final class UnpackTests: XCTestCase {
         try Data(count: bytes).write(to: source.appending(path: "big"))
         let pack = Process()
         pack.executableURL = URL(filePath: "/usr/bin/ditto")
-        pack.arguments = ["-c", "-k", "--norsrc", "--keepParent", source.path, zip.path]
+        pack.arguments = ["-c", "-k", "--norsrc", "--noextattr", "--keepParent", source.path, zip.path]
         try pack.run()
-        pack.waitUntilExit()
+        XCTAssertEqual(status(of: pack), 0)
         return zip
+    }
+    private func run(_ tool: String, _ arguments: String..., in place: URL? = nil) throws {
+        let process = Process()
+        process.executableURL = URL(filePath: tool)
+        process.arguments = arguments
+        process.currentDirectoryURL = place
+        try process.run()
+        XCTAssertEqual(status(of: process), 0, tool)
     }
     private func fails(_ expected: Unpack.Failure, _ work: () async throws -> Void) async {
         do {
@@ -288,6 +371,42 @@ final class UnpackTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: unpacked.path))
         Unpack.remove(unpacked)
         XCTAssertFalse(FileManager.default.fileExists(atPath: unpacked.path))
+    }
+
+    func testCountsHiddenDataAndIgnoresRulesOfTheArchive() async throws {
+        let inner = folder.appending(path: "inner"), file = inner.appending(path: "file"), zip = folder.appending(path: "hidden.zip"), out = folder.appending(path: "out")
+        defer { try? run("/bin/chmod", "-R", "-N", folder.path) }
+        try FileManager.default.createDirectory(at: inner.appending(path: "kept"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: file)
+        try Data("x".utf8).write(to: inner.appending(path: "kept/file"))
+        try Data(count: 3_000_000).write(to: file.appending(path: "..namedfork/rsrc"))
+        try run("/bin/chmod", "+a", "everyone deny delete,delete_child,writesecurity", inner.appending(path: "kept").path)
+        try run("/usr/bin/ditto", "-c", "-k", "--rsrc", "--acl", "--sequesterRsrc", inner.path, zip.path)
+        await fails(.tooLarge) { try await Unpack.zip(zip, to: out, maxSize: 1_000_000) }
+        Unpack.remove(out)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path))
+        // Without the limit in the way, the rules must not survive either.
+        try await Unpack.zip(zip, to: out, maxSize: 10_000_000)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: out.appending(path: "kept/file").path))
+        Unpack.remove(out)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path))
+    }
+
+    /// `FileManager` does not tell about files with such names.
+    func testCountsAndRemovesWhatMacOSDoesNotShow() async throws {
+        let inner = folder.appending(path: "inner"), out = folder.appending(path: "out")
+        try FileManager.default.createDirectory(at: inner.appending(path: "._locked"), withIntermediateDirectories: true)
+        try Data(count: 3_000_000).write(to: inner.appending(path: "._large"))
+        try Data("x".utf8).write(to: inner.appending(path: "._locked/file"))
+        let large = folder.appending(path: "large.zip"), locked = folder.appending(path: "locked.zip")
+        try run("/usr/bin/zip", "-q", large.path, "._large", in: inner)
+        await fails(.tooLarge) { try await Unpack.zip(large, to: out, maxSize: 1_000_000) }
+        try await Unpack.zip(large, to: out, maxSize: 3_000_000)
+        try FileManager.default.setAttributes([.posixPermissions: 0o300], ofItemAtPath: inner.appending(path: "._locked").path)
+        try run("/usr/bin/zip", "-q", locked.path, "._locked", "._locked/file", in: inner)
+        await fails(.damaged) { try await Unpack.zip(locked, to: out, maxSize: 3_000_000) }
+        Unpack.remove(out)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path))
     }
 
     func testALinkWithTheNameOfTheAppIsNotTheApp() throws {

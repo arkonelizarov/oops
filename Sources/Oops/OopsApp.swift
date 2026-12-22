@@ -11,19 +11,12 @@ final class OopsApp: NSObject, NSApplicationDelegate {
     private var watching: Set<AnyCancellable> = []
 
     static func main() {
-        quitOldCopy()
+        // With the old identifier macOS takes Oops for another app.
+        OneCopy.keep([AppModel.oldBundleID, Bundle.main.bundleIdentifier ?? ""])
         // Only now: the model reads and moves the settings when it is made.
         NSApplication.shared.delegate = shared
         NSApplication.shared.setActivationPolicy(.accessory)
         NSApplication.shared.run()
-    }
-
-    /// For macOS a copy with the old bundle identifier is another app, so both could run and argue about the layout.
-    private static func quitOldCopy() {
-        let old = NSRunningApplication.runningApplications(withBundleIdentifier: AppModel.oldBundleID)
-        old.forEach { $0.terminate() }
-        let deadline = Date(timeIntervalSinceNow: 3)
-        while old.contains(where: { !$0.isTerminated }), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -32,8 +25,7 @@ final class OopsApp: NSObject, NSApplicationDelegate {
             defer { model.closeList() }
             return model.choices != nil
         }
-        // Auto-launch may have been changed in System Settings meanwhile.
-        window.onOpen = { [model] in model.readAutoLaunch() }
+        window.onOpen = { [model] in model.windowOpens() }
         window.onClose = { [model] in
             model.closeList()
             model.clearMessage()
@@ -41,12 +33,12 @@ final class OopsApp: NSObject, NSApplicationDelegate {
         // Both tell about a change just before it happens.
         model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.moveLogo() }.store(in: &watching)
         motion.$pose.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.showLogo() }.store(in: &watching)
+        model.showWindow = { [window] in window.open() }
         let isQuiet = startedQuietly
         model.start(mayRestart: { [window] in window.mayRestart })
         moveLogo()
         showLogo()
-        // The menu bar places the icon a moment after launch, and the window hangs under it.
-        if !isQuiet { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [window] in window.open() } }
+        if !isQuiet { window.openAfterLaunch() }
     }
 
     /// Opened again from Finder or Spotlight.

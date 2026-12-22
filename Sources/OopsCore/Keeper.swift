@@ -52,7 +52,7 @@ public struct Keeper {
     private var wasRuled = false
 
     /// How long a late change from the previous app may still arrive.
-    static let settling: TimeInterval = 0.6
+    public static let settling: TimeInterval = 0.6
     /// If something else keeps changing the layout, do not fight it more often than this every second.
     static let maxCorrections = 5
 

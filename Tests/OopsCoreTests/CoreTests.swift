@@ -419,7 +419,7 @@ final class AutoLaunchTests: XCTestCase {
         XCTAssertNil(AutoLaunch.set(false, item, app: "Oops"))
         XCTAssertEqual(item.state, .off)
         XCTAssertNil(AutoLaunch.set(false, item, app: "Oops"))
-        XCTAssertEqual(item.calls, 2)
+        XCTAssertEqual(item.calls, 4, "turned on anew the second time")
     }
 
     func testSaysWhereToAllowIt() {
@@ -445,19 +445,19 @@ final class AutoLaunchTests: XCTestCase {
 final class AutoLaunchAtStartTests: XCTestCase {
     func testTurnedOnOnceAndThenLeftAlone() {
         let store = FakeStore()
-        XCTAssertTrue(AutoLaunch.turnsOnAtStart(store, after: .nothing))
+        XCTAssertTrue(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: false))
         // An update starts Oops again, just as a restart does.
         for choice in [true, false] {
             store.set(choice, forKey: "autoLaunch")
-            XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing))
+            XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: false))
         }
     }
 
     func testNotTurnedOnWhenNobodyKnows() {
-        XCTAssertFalse(AutoLaunch.turnsOnAtStart(FakeStore(), after: .failed), "the old choice could not be read over yet")
+        XCTAssertFalse(AutoLaunch.turnsOnAtStart(FakeStore(), after: .failed, isReadOnly: false), "the old choice could not be read over yet")
         let new = FakeStore()
         XCTAssertEqual(Move.settings(from: FakeStore(["autoLaunch": true]), to: new), .moved)
-        XCTAssertFalse(AutoLaunch.turnsOnAtStart(new, after: .moved), "0.2.0 did not notice when it was turned off")
+        XCTAssertFalse(AutoLaunch.turnsOnAtStart(new, after: .moved, isReadOnly: false), "0.2.0 did not notice when it was turned off")
     }
 }
 
@@ -545,35 +545,49 @@ final class IdleTests: XCTestCase {
 }
 
 final class ReleaseTests: XCTestCase {
-    private func release(tag: String = "v0.2.0", name: String = "Oops.zip", size: Int = 900_000,
-                         url: String = "https://github.com/a/b/Oops.zip") throws -> Release {
-        try Release(json: Data(#"{"tag_name":"\#(tag)","assets":[{"name":"\#(name)","size":\#(size),"browser_download_url":"\#(url)"}]}"#.utf8))
-    }
+    private let page = "https://github.com/a/b/releases/tag/v0.2.0"
+    private func release(_ location: String?, status: Int = 302) throws -> Release { try Release(status: status, location: location, repository: "a/b") }
 
-    func testReadsARelease() throws {
-        let good = try release()
+    func testReadsTheVersionAndMakesTheAddressItself() throws {
+        XCTAssertEqual(try Release.latest(of: "a/b").absoluteString, "https://github.com/a/b/releases/latest")
+        let good = try release(page)
         XCTAssertEqual(good.version, Version("0.2.0"))
-        XCTAssertEqual(good.size, 900_000)
+        XCTAssertEqual(good.zip.absoluteString, "https://github.com/a/b/releases/download/v0.2.0/Oops.zip")
     }
 
-    func testRefusesWhatIsNotOops() {
-        XCTAssertThrowsError(try release(tag: "latest"))
-        XCTAssertThrowsError(try release(name: "Other.zip"))
-        XCTAssertThrowsError(try release(url: "http://github.com/a/b/Oops.zip"))
-        XCTAssertThrowsError(try release(size: 0))
-        XCTAssertThrowsError(try release(size: Release.maxSize + 1))
-        XCTAssertThrowsError(try Release(json: Data("<html>".utf8)))
-    }
-
-    /// Any answer is either a release within the limits or refused.
-    func testRandomAnswersAreReadOrRefused() {
-        let good = Data(#"{"tag_name":"v0.2.0","assets":[{"name":"Oops.zip","size":900000,"browser_download_url":"https://github.com/a/b/Oops.zip"}]}"#.utf8)
-        var random = Random.fresh()
-        for _ in 0..<5000 {
-            guard let release = try? Release(json: random.damage(good)) else { continue }
-            XCTAssertTrue((1...Release.maxSize).contains(release.size), random.note)
-            XCTAssertEqual(release.zip.scheme, "https", random.note)
+    func testRefusesAnyOtherPage() {
+        for location in [nil, "", "/a/b/releases/tag/v0.2.0", "http://github.com/a/b/releases/tag/v0.2.0", "https://example.com/a/b/releases/tag/v0.2.0",
+                         "https://github.com.example.com/a/b/releases/tag/v0.2.0", "https://github.com@example.com/a/b/releases/tag/v0.2.0",
+                         "https://github.com:444/a/b/releases/tag/v0.2.0", "https://github.com/x/b/releases/tag/v0.2.0",
+                         "https://github.com/a/x/releases/tag/v0.2.0", "https://github.com/a/b/releases", "https://github.com/a/b/releases/tag/",
+                         "https://github.com/a/b/releases/tag/0.2.0", page + "/", page + "/x", page + "/../v9", page + "?x=1", page + "#x", page + " "] {
+            XCTAssertThrowsError(try release(location), location ?? "nothing")
         }
+        for version in ["", "latest", "v1", "1", "1.0", "1.0.0.0", "1.", "1..2", "-1", "+1", "01.2", "1.2-beta", "1.2.3.4.5", "١.٢", "99999999999999999999"] {
+            XCTAssertThrowsError(try release("https://github.com/a/b/releases/tag/v" + version), version)
+        }
+        for status in [200, 301, 303, 307, 403, 404, 500] { XCTAssertThrowsError(try release(page, status: status), "\(status)") }
+    }
+
+    func testTheSizeMustBeKnownAndWithinTheLimit() throws {
+        XCTAssertEqual(try Release.size("1"), 1)
+        XCTAssertEqual(try Release.size("\(Release.maxSize)"), Release.maxSize)
+        for length in [nil, "", "0", "-5", "many", "1.5", "5, 5", "\(Release.maxSize + 1)", "99999999999999999999"] {
+            XCTAssertThrowsError(try Release.size(length), length ?? "nothing")
+        }
+    }
+
+    /// Any answer is either exactly the page of a release or refused.
+    func testRandomAnswersAreReadOrRefused() {
+        var random = Random.fresh(), read = 0
+        for _ in 0..<5000 {
+            let location = String(decoding: random.damage(Data(page.utf8)), as: UTF8.self)
+            guard let release = try? release(location) else { continue }
+            read += 1
+            XCTAssertEqual(location, "https://github.com/a/b/releases/tag/v\(release.version)", random.note)
+            XCTAssertEqual(release.zip.absoluteString, "https://github.com/a/b/releases/download/v\(release.version)/Oops.zip", random.note)
+        }
+        XCTAssertGreaterThan(read, 0, random.note)
     }
 
     func testStopsReadingAnAnswerThatIsTooLong() async throws {
@@ -604,7 +618,7 @@ final class ReleaseTests: XCTestCase {
 
 final class ReopenTests: XCTestCase {
     /// Runs the script with a stand-in for `open` that starts Oops only at the given try.
-    private func reopen(startsAt start: Int) throws -> (opened: [String], status: Int32) {
+    private func reopen(startsAt start: Int) throws -> (opened: [String], status: Int32?) {
         let folder = FileManager.default.temporaryDirectory.appending(path: "OopsTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -627,9 +641,9 @@ final class ReopenTests: XCTestCase {
         shell.arguments = ["-c", Reopen.script(open: "'\(open.path)'", isRunning: "test -e '\(running.path)'"),
                            "/My Apps/Oops.app", String(ending.processIdentifier), "--quietly"]
         try shell.run()
-        shell.waitUntilExit()
+        let status = status(of: shell)
         let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
-        return (lines, shell.terminationStatus)
+        return (lines, status)
     }
 
     func testOpensTheNewCopyOnceAfterTheOldOneIsGone() throws {
@@ -642,5 +656,178 @@ final class ReopenTests: XCTestCase {
         let result = try reopen(startsAt: 2)
         XCTAssertEqual(result.opened.count, 2)
         XCTAssertEqual(result.status, 0)
+    }
+}
+
+final class CopyTests: XCTestCase {
+    private func start(_ script: String) throws -> (process: Process, copy: Copy) {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(filePath: "/bin/sh")
+        process.arguments = ["-c", script + "; echo ready; while :; do /bin/sleep 0.1; done"]
+        process.standardOutput = output
+        try process.run()
+        addTeardownBlock { kill(process.processIdentifier, SIGKILL) }
+        XCTAssertEqual(output.fileHandleForReading.readData(ofLength: 5), Data("ready".utf8))
+        return (process, try XCTUnwrap(Copy(pid: process.processIdentifier)))
+    }
+
+    func testTheCopyStartedLastStays() {
+        let first = Copy(pid: 900, started: 1), second = Copy(pid: 50, started: 2), third = Copy(pid: 60, started: 2)
+        XCTAssertEqual(first.toQuit(among: []), [])
+        XCTAssertEqual(first.toQuit(among: [first]), [], "macOS lists this copy too")
+        XCTAssertEqual(second.toQuit(among: [first, second]), [first])
+        XCTAssertNil(first.toQuit(among: [first, second]))
+        // Whatever they see of each other, in any order, exactly one stays.
+        let all = [first, second, third]
+        for copies in [all, all.reversed(), [second, third, first]] {
+            XCTAssertEqual(copies.filter { $0.toQuit(among: copies) != nil }, [third])
+        }
+        XCTAssertEqual(third.toQuit(among: all), [first, second])
+    }
+
+    func testReadsWhenAProcessWasStarted() throws {
+        let first = try start(":").copy, second = try start(":").copy
+        XCTAssertEqual(second.toQuit(among: [first, second]), [first])
+        XCTAssertNil(first.toQuit(among: [first, second]))
+        XCTAssertTrue(first.isRunning)
+        XCTAssertFalse(Copy(pid: first.pid, started: first.started - 1).isRunning, "another process with the same number")
+        XCTAssertNil(Copy(pid: 1), "not of this person")
+    }
+
+    func testAsksFirstAndForcesOnlyWhatStays() throws {
+        let polite = try start(":").copy, stubborn = try start("trap '' TERM").copy
+        var forced: [Copy] = []
+        XCTAssertTrue(Copy.quit([polite, stubborn], patience: .milliseconds(500), ask: { kill($0.pid, SIGTERM) }, force: {
+            forced.append($0)
+            kill($0.pid, SIGKILL)
+        }))
+        XCTAssertEqual(forced, [stubborn])
+        XCTAssertFalse(polite.isRunning || stubborn.isRunning)
+        XCTAssertTrue(Copy.quit([], ask: { _ in XCTFail() }, force: { _ in XCTFail() }))
+    }
+
+    func testDoesNotWaitForever() throws {
+        let copy = try start(":").copy, begin = ContinuousClock.now
+        XCTAssertFalse(Copy.quit([copy], patience: .milliseconds(200), ask: { _ in }, force: { _ in }))
+        XCTAssertLessThan(ContinuousClock.now - begin, .seconds(4))
+    }
+}
+
+final class PlaceTests: XCTestCase {
+    private func hdiutil(_ arguments: String...) throws {
+        let tool = Process()
+        tool.executableURL = URL(filePath: "/usr/bin/hdiutil")
+        tool.arguments = arguments + ["-quiet"]
+        try tool.run()
+        XCTAssertEqual(status(of: tool), 0, arguments[0])
+    }
+
+    /// A small image, opened inside a temporary folder and without Finder.
+    func testKnowsADiskImage() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "OopsTests-\(UUID().uuidString)")
+        let app = folder.appending(path: "source/Some.app"), image = folder.appending(path: "Some.dmg"), disk = folder.appending(path: "disk")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for new in [app, disk] { try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true) }
+        XCTAssertFalse(Place.isReadOnly(app))
+        XCTAssertFalse(Place.isReadOnly(folder.appending(path: "nowhere")))
+        try hdiutil("create", "-fs", "HFS+", "-srcfolder", app.deletingLastPathComponent().path, image.path)
+        try hdiutil("attach", image.path, "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", disk.path)
+        defer { try? hdiutil("detach", disk.path, "-force") }
+        XCTAssertTrue(Place.isReadOnly(disk.appending(path: "Some.app")))
+    }
+
+    func testAStartFromADiskImageDoesNotCountAsTheFirst() {
+        let store = FakeStore()
+        XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: true))
+        XCTAssertTrue(store.values.isEmpty)
+        XCTAssertTrue(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: false))
+        store.set(false, forKey: "autoLaunch")
+        for isReadOnly in [true, false] { XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: isReadOnly)) }
+    }
+
+    func testTurningItOnFromADiskImageCountsOnlyAfterTheMove() {
+        for earlier in [nil, true, false] as [Bool?] {
+            let store = FakeStore([Move.unknownLogin: true])
+            store.values["autoLaunch"] = earlier
+            AutoLaunch.remember(true, in: store, isReadOnly: true)
+            XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: true))
+            XCTAssertTrue(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: false), "a new login item is needed")
+            XCTAssertNil(store.values[Move.unknownLogin])
+
+            AutoLaunch.remember(false, in: store, isReadOnly: true)
+            XCTAssertFalse(AutoLaunch.turnsOnAtStart(store, after: .nothing, isReadOnly: false), "turned off stays off")
+        }
+        let store = FakeStore()
+        for on in [true, false] {
+            AutoLaunch.remember(on, in: store, isReadOnly: false)
+            XCTAssertEqual(store.values["autoLaunch"] as? Bool, on)
+        }
+    }
+
+    func testAsksToBeMovedUnlessThereIsSomethingMoreImportant() {
+        XCTAssertEqual(Place.message(nil, app: "Oops", isReadOnly: true), "Move Oops to Applications.")
+        XCTAssertEqual(Place.message("Something failed.", app: "Oops", isReadOnly: true), "Something failed.")
+        XCTAssertNil(Place.message(nil, app: "Oops", isReadOnly: false))
+        XCTAssertEqual(Place.message("Something failed.", app: "Oops", isReadOnly: false), "Something failed.")
+    }
+}
+
+final class NoticeTests: XCTestCase {
+    func testEachNoticeWaitsUntilItWasReallyShown() {
+        let store = FakeStore([Rule.damaged: true, Move.unknownLogin: true])
+        XCTAssertEqual(Notice.waiting(in: store), Notice.damagedRules)
+        Notice.seen(Notice.damagedRules, in: store)
+        // The window opens again, from a disk image or after a wrong choice, and says something else.
+        for other in [Place.message(nil, app: "Oops", isReadOnly: true), "A language cannot be locked to this app", nil] {
+            Notice.seen(other, in: store)
+            XCTAssertEqual(Notice.waiting(in: store), Notice.unknownLogin)
+        }
+        Notice.seen(Notice.unknownLogin, in: store)
+        XCTAssertNil(Notice.waiting(in: store))
+        XCTAssertTrue(store.values.isEmpty)
+    }
+}
+
+final class WindowPlaceTests: XCTestCase {
+    private let size = CGSize(width: 290, height: 400)
+    private let main = WindowPlace.Screen(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: CGRect(x: 0, y: 70, width: 1440, height: 800))
+    private let left = WindowPlace.Screen(frame: CGRect(x: -1000, y: 100, width: 1000, height: 700), visible: CGRect(x: -1000, y: 100, width: 1000, height: 675))
+    private let corner = CGRect(x: 1142, y: 464, width: 290, height: 400)
+
+    func testHangsUnderTheIcon() {
+        let icon = CGRect(x: 1000, y: 870, width: 30, height: 30)
+        XCTAssertEqual(WindowPlace.frame(of: size, under: icon, in: [main, left]), CGRect(x: 870, y: 464, width: 290, height: 400))
+        // Near an edge it moves inside, on the screen where the icon is.
+        XCTAssertEqual(WindowPlace.frame(of: size, under: CGRect(x: 1400, y: 870, width: 30, height: 30), in: [main, left])?.maxX, 1432)
+        let other = WindowPlace.frame(of: size, under: CGRect(x: -990, y: 775, width: 30, height: 25), in: [main, left])
+        XCTAssertEqual(other, CGRect(x: -992, y: 369, width: 290, height: 400))
+    }
+
+    func testAMenuBarThatHidesItselfStillHoldsTheIcon() {
+        let whole = WindowPlace.Screen(frame: main.frame, visible: main.frame)
+        XCTAssertEqual(WindowPlace.frame(of: size, under: CGRect(x: 1000, y: 876, width: 30, height: 24), in: [whole]),
+                       CGRect(x: 870, y: 470, width: 290, height: 400))
+        // Hidden above the screen at this moment.
+        XCTAssertEqual(WindowPlace.frame(of: size, under: CGRect(x: 1000, y: 901, width: 30, height: 24), in: [whole])?.maxX, 1432)
+    }
+
+    func testGoesToTheCornerOfTheMainScreenWithoutAnIcon() {
+        let hidden = [nil, .zero, CGRect(x: 1000, y: 870, width: 0, height: 0), CGRect(x: 0, y: 0, width: 30, height: 30),
+                      CGRect(x: -5000, y: 870, width: 30, height: 30), CGRect(x: 1000, y: 2000, width: 30, height: 30)] as [CGRect?]
+        for icon in hidden {
+            XCTAssertNil(WindowPlace.screen(of: icon, in: [main, left]))
+            XCTAssertEqual(WindowPlace.frame(of: size, under: icon, in: [main, left]), corner, "\(String(describing: icon))")
+        }
+        XCTAssertNil(WindowPlace.frame(of: size, under: nil, in: []))
+    }
+
+    func testStaysInsideTheScreenAndKeepsItsTop() throws {
+        for icon in [nil, CGRect(x: 1425, y: 870, width: 30, height: 30), CGRect(x: 5, y: 870, width: 30, height: 30)] as [CGRect?] {
+            for height in stride(from: 50.0, through: 790, by: 20) {
+                let frame = try XCTUnwrap(WindowPlace.frame(of: CGSize(width: 290, height: height), under: icon, in: [main]))
+                XCTAssertTrue(main.visible.contains(frame), "\(frame)")
+                XCTAssertEqual(frame.maxY, 864)
+            }
+        }
     }
 }

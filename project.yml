@@ -7,8 +7,9 @@ settings:
   base:
     ARCHS: arm64
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.2.4"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.0.0"
+    # Grows with every released build and never starts again.
+    CURRENT_PROJECT_VERSION: "10"
     CODE_SIGN_STYLE: Automatic
     ENABLE_HARDENED_RUNTIME: YES
 targets:
@@ -32,6 +33,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSUIElement: true
+        LSApplicationCategoryType: public.app-category.utilities
+        NSHumanReadableCopyright: "Copyright © 2026 Oops authors. MIT License."
         OopsTeam: $(DEVELOPMENT_TEAM)
         OopsUpdateRepository: $(OOPS_UPDATE_REPOSITORY)
     settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: co.superdone.oops } }

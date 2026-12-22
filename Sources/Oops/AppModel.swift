@@ -28,7 +28,9 @@ final class AppModel: ObservableObject {
     /// The bundle identifier up to 0.2.2.
     static let oldBundleID = "com.arkonelizarov.oops"
     private let move: Move.Result
-    private static let damagedRules = "Your list of apps could not be read. Please add them again."
+    private let isReadOnly = Place.isReadOnly(Bundle.main.bundleURL)
+    /// Opens the window of Oops.
+    var showWindow: () -> Void = {}
 
     private let defaults: UserDefaults
     private let updater: Updater
@@ -50,13 +52,12 @@ final class AppModel: ObservableObject {
 
     /// `mayRestart` says whether an update would disturb nobody.
     func start(mayRestart: @escaping @MainActor () -> Bool) {
-        if AutoLaunch.turnsOnAtStart(defaults, after: move) {
+        if AutoLaunch.turnsOnAtStart(defaults, after: move, isReadOnly: isReadOnly) {
             setAutoLaunch(true)
         } else {
             readAutoLaunch()
         }
-        if defaults.bool(forKey: Move.unknownLogin) { message = "Turn on Auto-launch to keep your layouts after a restart." }
-        if defaults.bool(forKey: Rule.damaged) { message = Self.damagedRules }
+        if let notice = Notice.waiting(in: defaults) { message = notice }
         updater.onNote = { [weak self] in self?.updateNote = $0 }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false },
                       mayRestart: mayRestart)
@@ -72,6 +73,12 @@ final class AppModel: ObservableObject {
                            object: nil, suspensionBehavior: .deliverImmediately)
         layouts = Keyboard.choices()
         activate(NSWorkspace.shared.frontmostApplication)
+    }
+
+    func windowOpens() {
+        // It may have been changed in System Settings meanwhile.
+        readAutoLaunch()
+        message = Place.message(message, app: "Oops", isReadOnly: isReadOnly)
     }
 
     // MARK: - What happens on the Mac
@@ -93,7 +100,7 @@ final class AppModel: ObservableObject {
         if let id = app?.bundleIdentifier, ignored.contains(id) { return }
         front = app.flatMap { app in app.bundleIdentifier.map { AppInfo(id: $0, name: app.localizedName ?? $0) } }
         obey(keeper.activated(app?.bundleIdentifier, situation()))
-        keepChecking(atLeast: 0.6)
+        keepChecking(atLeast: Keeper.settling)
     }
 
     private func obey(_ action: Keeper.Action) {
@@ -115,7 +122,7 @@ final class AppModel: ObservableObject {
             var passed = 0.0
             while true {
                 // A panel or a password field may stay for long.
-                let pause = passed < 0.6 ? 0.1 : passed < 10 ? 0.25 : 1
+                let pause = passed < Keeper.settling ? 0.1 : passed < 10 ? 0.25 : 1
                 try? await Task.sleep(for: .seconds(pause))
                 guard !Task.isCancelled, let self else { return }
                 passed += pause
@@ -179,6 +186,8 @@ final class AppModel: ObservableObject {
     /// For apps outside the usual folders.
     func chooseApp() {
         closeList()
+        // The panel takes the keyboard, which closes the window of Oops. Without it nobody would see what came of the choice.
+        defer { showWindow() }
         let panel = NSOpenPanel()
         panel.title = "Choose an App"
         panel.prompt = "Add"
@@ -205,6 +214,7 @@ final class AppModel: ObservableObject {
 
     private func save(_ new: [Rule]) {
         rules = new
+        // Encoding a few strings cannot fail.
         defaults.set(try? JSONEncoder().encode(new), forKey: "rules")
         obey(keeper.rulesChanged(Rule.table(new), situation()))
     }
@@ -212,8 +222,7 @@ final class AppModel: ObservableObject {
     // MARK: - Auto-launch
 
     func setAutoLaunch(_ on: Bool) {
-        defaults.set(on, forKey: "autoLaunch")
-        defaults.removeObject(forKey: Move.unknownLogin)
+        AutoLaunch.remember(on, in: defaults, isReadOnly: isReadOnly)
         message = AutoLaunch.set(on, MainApp(), app: "Oops")
         readAutoLaunch()
     }
@@ -225,7 +234,7 @@ final class AppModel: ObservableObject {
 
     /// The window closed or shows the list, so the user has seen the message.
     func clearMessage() {
-        if message != nil { defaults.removeObject(forKey: message == Self.damagedRules ? Rule.damaged : Move.unknownLogin) }
+        Notice.seen(message, in: defaults)
         message = nil
     }
 

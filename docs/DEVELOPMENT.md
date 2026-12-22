@@ -8,7 +8,7 @@ You need Xcode and `brew install xcodegen`. Put your team into `Config/Local.xcc
 | `scripts/build.sh` | Builds the app. Add `--install` to copy it to Applications. |
 | `scripts/build.sh --test` | Runs the tests. |
 | `scripts/screenshot.sh` | Draws the pictures in `docs`, after a build. |
-| `scripts/build.sh --release` | Signs, notarizes and writes `build/Oops.zip`. |
+| `scripts/build.sh --release` | Signs, notarizes and writes `build/Oops.dmg`, which people download, and `build/Oops.zip`, which updates use. Both hold the same app, and a release needs both. Raise `CURRENT_PROJECT_VERSION` in `project.yml` first: it grows with every released build. Keep the folder it adds to `symbols`, without it crash reports of this build cannot be read. |
 
 ## Architecture
 
@@ -44,10 +44,17 @@ locked until the next start. After an update, a short `/bin/sh` script waits for
 | Whether Oops opens at login | macOS |
 | An update on its way | A temporary folder, removed afterwards |
 
-**Network.** The app asks `api.github.com` for the latest release and downloads it from GitHub. Nothing else.
+Only your own account can read and write the settings file (`0600`, set by macOS). It has no time limit: it stays until you delete it, also
+after Oops is gone, so that a new installation finds your rules. Time Machine copies it along with the rest of `~/Library/Preferences`.
+Temporary folders are not copied.
 
-**From start to end.** A copy with the old bundle identifier is asked to quit, settings move over once, and Auto-launch is turned on the
-first time. Then Oops listens for changes of app and layout, and looks for an update after a minute and every hour. Quitting leaves the
+**Network.** The app asks `github.com` where `releases/latest` leads and takes the version from there. The address of the download it
+makes itself, and GitHub may send it on to its own server. Nothing else. The GitHub API is not used: it answers only 60 times an hour for
+everyone behind one address.
+
+**From start to end.** Only one copy runs: the one opened last stays and ends the others,
+also one with the old bundle identifier. Then settings move over once, and Auto-launch is turned on the
+first time, but not when Oops is opened straight from its disk image. Then Oops listens for changes of app and layout, and looks for an update after a minute and every hour. Quitting leaves the
 layout as it is.
 
 **Where data from others is checked.**
@@ -55,7 +62,7 @@ layout as it is.
 | From | Checked in |
 | --- | --- |
 | GitHub's answer | `Release.swift` |
-| The download | `Unpack.swift`, then `Signature.swift` and the version, twice, in `Updater.swift` |
+| The download | `Unpack.swift`, then `Signature.swift` and the version, twice, in `Updater.swift`. Anything beside the app is refused |
 | Saved settings | `Rule.load` in `Layout.swift`, `Move.swift` |
 
 **Decisions that are hard to undo.**
