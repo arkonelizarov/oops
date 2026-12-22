@@ -113,10 +113,9 @@ enum Logo {
     }
 
     /// A template image, so macOS tints it for light and dark menu bars.
-    /// The lock is 16 points high with a point of space around it, the size of the system icons next to it.
     static func menuBarImage(_ pose: Pose) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { bounds in
-            draw(pose, in: bounds.insetBy(dx: 1, dy: 1), color: .black, small: true)
+            draw(pose, in: bounds, color: .black, small: true)
             return true
         }
         image.isTemplate = true
