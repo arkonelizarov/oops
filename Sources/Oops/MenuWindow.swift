@@ -23,6 +23,7 @@ final class MenuWindow: NSObject, NSWindowDelegate {
         item.button?.target = self
         item.button?.action = #selector(toggle)
         item.button?.sendAction(on: .leftMouseDown)
+        item.button?.toolTip = ["Oops", Build.current?.description].compactMap { $0 }.joined(separator: " ")
         panel.title = title
         panel.delegate = self
         panel.isReleasedWhenClosed = false

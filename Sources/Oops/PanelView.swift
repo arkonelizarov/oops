@@ -82,7 +82,7 @@ struct PanelView: View {
         }
     }
 
-    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+    private var version: String { Build.current?.description ?? "" }
 
     private var footer: some View {
         HStack(spacing: 14) {

@@ -8,7 +8,7 @@ You need Xcode and `brew install xcodegen`. Put your team into `Config/Local.xcc
 | `scripts/build.sh` | Builds the app. Add `--install` to copy it to Applications. |
 | `scripts/build.sh --test` | Runs the tests. |
 | `scripts/screenshot.sh` | Draws the pictures in `docs`, after a build. |
-| `scripts/build.sh --release` | Signs, notarizes and writes `build/Oops.dmg`, which people download, and `build/Oops.zip`, which updates use. Both hold the same app, and a release needs both. Raise `CURRENT_PROJECT_VERSION` in `project.yml` first: it grows with every released build. Keep the folder it adds to `symbols`, without it crash reports of this build cannot be read. |
+| `scripts/build.sh --release` | Signs, notarizes and writes `build/Oops.dmg`, which people download, and `build/Oops.zip`, which updates use. Both hold the same app, and a release needs both. Set `CURRENT_PROJECT_VERSION` in `project.yml` first to the number of this release among all releases on GitHub, counting this one; the version is written as "1.0.2 (10)". Updates install only a build that is newer in both. Keep the folder it adds to `symbols`, without it crash reports of this build cannot be read. |
 
 ## Architecture
 

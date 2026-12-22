@@ -616,6 +616,33 @@ final class ReleaseTests: XCTestCase {
     }
 }
 
+final class BuildTests: XCTestCase {
+    private func build(_ version: String, _ number: Int) -> Build { Build(version: Version(version)!, number: number) }
+
+    func testIsWrittenAsAppleDoes() {
+        XCTAssertEqual(build("1.0.2", 10).description, "1.0.2 (10)")
+        XCTAssertEqual(Build(info: ["CFBundleShortVersionString": "1.0.2", "CFBundleVersion": "10"]), build("1.0.2", 10))
+        for number in ["", "0", "-1", "1.5", "010", "ten", " 10"] {
+            XCTAssertNil(Build(info: ["CFBundleShortVersionString": "1.0.2", "CFBundleVersion": number]), number)
+        }
+        XCTAssertNil(Build(info: ["CFBundleShortVersionString": "1.0.2"]))
+        XCTAssertNil(Build(info: ["CFBundleVersion": "10"]))
+    }
+
+    func testANewerBuildIsNewerInBoth() {
+        let installed = build("1.0.2", 10)
+        XCTAssertTrue(build("1.0.3", 11).isNewer(than: installed))
+        XCTAssertTrue(build("1.1.0", 12).isNewer(than: installed))
+        for other in [build("1.0.3", 10), build("1.0.3", 9), build("1.0.2", 11), build("1.0.2", 10), build("1.0.1", 11)] {
+            XCTAssertFalse(other.isNewer(than: installed), other.description)
+        }
+    }
+
+    func testTheNewestTakesTheLargerOfEach() {
+        XCTAssertEqual(Build.newest(build("1.0.2", 10), build("1.0.1", 11)), build("1.0.2", 11))
+    }
+}
+
 final class ReopenTests: XCTestCase {
     /// Runs the script with a stand-in for `open` that starts Oops only at the given try.
     private func reopen(startsAt start: Int) throws -> (opened: [String], status: Int32?) {

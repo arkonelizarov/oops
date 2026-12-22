@@ -103,7 +103,7 @@ final class UpdateTests: XCTestCase {
 
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appending(path: "OopsTests-" + UUID().uuidString)
-        try makeApp(installed, version: "0.1.0")
+        try makeApp(installed, version: "0.1.0", number: 1)
     }
     override func tearDown() async throws {
         FakeGitHub.answers = [:]
@@ -120,11 +120,11 @@ final class UpdateTests: XCTestCase {
         try FileManager.default.removeItem(at: folder)
     }
 
-    private func makeApp(_ app: URL, version: String) throws {
+    private func makeApp(_ app: URL, version: String, number: Int = 2) throws {
         let contents = app.appending(path: "Contents")
         try FileManager.default.createDirectory(at: contents.appending(path: "MacOS"), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: URL(filePath: "/usr/bin/true"), to: contents.appending(path: "MacOS/Example"))
-        let info = ["CFBundleIdentifier": "com.example.oops", "CFBundleShortVersionString": version, "CFBundleExecutable": "Example", "CFBundlePackageType": "APPL"]
+        let info = ["CFBundleIdentifier": "com.example.oops", "CFBundleShortVersionString": version, "CFBundleVersion": String(number), "CFBundleExecutable": "Example", "CFBundlePackageType": "APPL"]
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: contents.appending(path: "Info.plist"))
         try run("/usr/bin/codesign", "--force", "--sign", "-", app.path)
     }
@@ -154,7 +154,7 @@ final class UpdateTests: XCTestCase {
         return try Data(contentsOf: zip)
     }
     private func updater() -> Updater {
-        let updater = Updater(repository: "example/example", team: "ABCDE12345", bundleID: "com.example.oops", current: Version("0.1.0"),
+        let updater = Updater(repository: "example/example", team: "ABCDE12345", bundleID: "com.example.oops", current: Build(version: Version("0.1.0")!, number: 1),
                               installed: installed, network: FakeGitHub.network)
         updater.allow(isEnabled: { true }, mayRestart: { true })
         return updater
@@ -204,7 +204,7 @@ final class UpdateTests: XCTestCase {
         for version in ["0.1.0", "0.0.9"] {
             FakeGitHub.answers = ["latest": release(version)]
             let notes = await notes()
-            XCTAssertEqual(notes, ["Checking…", "Up to date · 0.1.0"])
+            XCTAssertEqual(notes, ["Checking…", "Up to date · 0.1.0 (1)"])
         }
     }
 
@@ -217,10 +217,26 @@ final class UpdateTests: XCTestCase {
             try makeApp(installed, version: version)
             FakeGitHub.answers = ["latest": release("0.2.0")]
             let notes = await notes()
-            XCTAssertEqual(notes, ["Checking…", "Up to date · 0.1.0"])
+            XCTAssertEqual(notes, ["Checking…", "Up to date · 0.1.0 (1)"])
             XCTAssertFalse(try updater().install(app, version: Version("0.2.0")!))
             XCTAssertEqual(Release.version(of: installed), Version(version))
         }
+    }
+
+    /// A build that is newer in version but not in build number, or the other way round, could be an old one passed off as new.
+    func testAnUpdateMustBeNewerInVersionAndBuildNumber() throws {
+        let app = folder.appending(path: "new/Oops.app")
+        for (version, number) in [("0.2.0", 1), ("0.1.0", 5), ("0.0.9", 9)] {
+            try? FileManager.default.removeItem(at: app)
+            try makeApp(app, version: version, number: number)
+            XCTAssertFalse(try updater().install(app, version: Version(version)!), "\(version) (\(number))")
+            XCTAssertEqual(Release.build(of: installed), Build(version: Version("0.1.0")!, number: 1))
+        }
+        // Another version than the release promised.
+        try? FileManager.default.removeItem(at: app)
+        try makeApp(app, version: "0.2.0", number: 2)
+        XCTAssertThrowsError(try updater().install(app, version: Version("0.3.0")!))
+        XCTAssertEqual(Release.build(of: installed), Build(version: Version("0.1.0")!, number: 1))
     }
 
     /// A file beside the app would otherwise be removed without a word, and the signature says nothing about it.
