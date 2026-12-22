@@ -53,7 +53,7 @@ English and Russian, with any layouts for them that are turned on in System Sett
 
 **Can it see what I type?**
 No. Oops looks only at which app is in front, which layout is on, and whether a panel such as Raycast is open. It asks for
-no permissions.
+no permissions. Every release passes its tests and a separate security review before it reaches you.
 
 **Does it work offline?**
 Yes. Oops goes online only to ask GitHub for new versions, unless you turn Auto-update off. It has no ads and no tracking.
