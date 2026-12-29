@@ -1,7 +1,7 @@
 import OopsCore
 import SwiftUI
 
-enum FooterItem { case add, launch, update, quit }
+enum FooterItem { case add, claude, launch, update, quit }
 
 struct PanelView: View {
     @ObservedObject var model: AppModel
@@ -35,6 +35,7 @@ struct PanelView: View {
 
     @ViewBuilder private var main: some View {
         // A message takes the place of the header, so the window does not jump.
+        // The line that says to connect Claude (`model.offersClaudeHelp`) waits for its look to be chosen.
         header
             .opacity(model.message == nil ? 1 : 0)
             .accessibilityHidden(model.message != nil)
@@ -94,6 +95,10 @@ struct PanelView: View {
             Spacer().overlay(alignment: hovered == .add ? .leading : .trailing) { tip }
             // 16 points between the icons: each has 5 more on every side to click.
             HStack(spacing: 6) {
+                button(.claude, model.claudeAccess ? .claudeOn : .claudeOff, isOn: model.claudeAccess) { model.setClaudeAccess(!model.claudeAccess) }
+                    .accessibilityLabel("Claude access")
+                    .accessibilityValue(model.claudeAccess ? "On" : "Off")
+                    .accessibilityHint("Lets Claude keep apps in English or Russian and update Oops. The names of the apps you choose go to its AI service.")
                 button(.launch, model.autoLaunch ? .launchOn : .launchOff, isOn: model.autoLaunch) { model.setAutoLaunch(!model.autoLaunch) }
                     .accessibilityLabel("Auto-launch")
                     .accessibilityValue(model.autoLaunch ? "On" : "Off")
@@ -134,6 +139,8 @@ struct PanelView: View {
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.12)))
                 .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
+                // Wider than the space between the icons, so two lines are enough: it may cover the plus meanwhile.
+                .frame(width: 145, alignment: hovered == .add ? .leading : .trailing)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -142,6 +149,7 @@ struct PanelView: View {
     private var tipText: String? {
         switch hovered {
         case .add: "Add an app"
+        case .claude: model.claudeAccess ? "Claude access on" : "Claude access off"
         case .launch: "Auto-launch \(model.autoLaunch ? "on" : "off")"
         case .update where model.autoUpdate && model.updateNote != nil: model.updateNote
         case .update: "Auto-update \(model.autoUpdate ? "on" : "off"), \(version)"

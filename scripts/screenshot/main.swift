@@ -1,40 +1,23 @@
-// Usage: screenshot OUTPUT.png [empty] [off] [list] [tip] [tip-add] [tip-move] [delete] [keyboard] [message] [damaged] [dark]. Draws the panel with a soft shadow. Built and run by scripts/screenshot.sh.
+// Usage: screenshot OUTPUT.png [empty] [off] [list] [tip] [tip-add] [tip-move] [tip-claude] [delete] [message] [damaged] [claude] [dark]. Draws the panel
+// with a soft shadow, into memory: no window appears and nothing takes the focus. Built and run by scripts/screenshot.sh.
 import AppKit
 import SwiftUI
 
-/// Drawn as the active window, so controls show their real colours.
-final class KeyWindow: NSWindow {
-    override var isKeyWindow: Bool { true }
-    override var isMainWindow: Bool { true }
-    override var canBecomeKey: Bool { true }
-    // AppKit asks these before it colours a switch. Answering here avoids taking the focus from the user.
-    @objc(_hasActiveAppearance) func hasActiveAppearance() -> Bool { true }
-    @objc(_hasActiveAppearanceIgnoringKeyFocus) func hasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
-    @objc(_hasKeyAppearance) func hasKeyLook() -> Bool { true }
-    @objc(hasKeyAppearance) func hasKeyAppearance() -> Bool { true }
-    @objc(hasMainAppearance) func hasMainAppearance() -> Bool { true }
-}
-
 MainActor.assumeIsolated {
     _ = NSApplication.shared
-    NSApp.setActivationPolicy(.accessory)
-    NSApp.appearance = NSAppearance(named: CommandLine.arguments.contains("dark") ? .darkAqua : .aqua)
+    // Nothing appears on the screen: the view is drawn into memory, with no window.
+    NSApp.setActivationPolicy(.prohibited)
+    let dark = CommandLine.arguments.contains("dark")
+    NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     AppModel.isPicking = CommandLine.arguments.contains("list")
     AppModel.isOff = CommandLine.arguments.contains("off")
     AppModel.isEmpty = CommandLine.arguments.contains("empty")
-    let hovered: FooterItem? = CommandLine.arguments.contains("tip") ? .launch : CommandLine.arguments.contains("tip-add") ? .add : CommandLine.arguments.contains("tip-move") ? .update : nil
+    let hovered: FooterItem? = CommandLine.arguments.contains("tip") ? .launch : CommandLine.arguments.contains("tip-add") ? .add : CommandLine.arguments.contains("tip-move") ? .update : CommandLine.arguments.contains("tip-claude") ? .claude : nil
     let view = NSHostingView(rootView: PanelView(model: AppModel(), hovered: hovered, hoveredRule: CommandLine.arguments.contains("delete") ? "dev.warp.Warp-Stable" : nil).environment(\.controlActiveState, .key))
+    view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     view.frame = NSRect(origin: .zero, size: view.fittingSize)
-    let window = KeyWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-    window.contentView = view
-    // On screen but out of sight, so the switch is drawn as active.
-    window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
-    window.orderFrontRegardless()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.8))
-    // As in the app, no row is chosen until someone presses Tab.
-    if !AppModel.isPicking { window.makeFirstResponder(nil) }
-    if CommandLine.arguments.contains("keyboard") { window.selectKeyView(following: view) }
-    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    view.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.5))
     let size = view.bounds.size
     func bitmap(_ s: NSSize) -> NSBitmapImageRep {
         let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(s.width * 2), pixelsHigh: Int(s.height * 2), bitsPerSample: 8,
@@ -42,12 +25,8 @@ MainActor.assumeIsolated {
         r.size = s
         return r
     }
-    // The window server's picture: cacheDisplay draws a switch that is on in grey.
-    typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-    let capture = unsafeBitCast(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"), to: Capture.self)
-    // Only this window (8), without its frame (1), at full resolution (8).
-    guard let image = capture(.null, 8, UInt32(window.windowNumber), 1 | 8)?.takeRetainedValue() else { fatalError("Could not capture the window") }
-    let shot = NSBitmapImageRep(cgImage: image)
+    let shot = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+    view.cacheDisplay(in: view.bounds, to: shot)
     let margin = 60.0
     let out = bitmap(NSSize(width: size.width + 2 * margin, height: size.height + 2 * margin))
     let context = NSGraphicsContext(bitmapImageRep: out)!
@@ -56,7 +35,8 @@ MainActor.assumeIsolated {
     let shape = NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12)
     context.cgContext.saveGState()
     context.cgContext.setShadow(offset: CGSize(width: 0, height: -16), blur: 40, color: NSColor.black.withAlphaComponent(0.35).cgColor)
-    NSColor.windowBackgroundColor.set()
+    // The colour of this appearance, not of the Mac's own.
+    view.appearance?.performAsCurrentDrawingAppearance { NSColor.windowBackgroundColor.set() }
     shape.fill()
     context.cgContext.restoreGState()
     context.cgContext.saveGState()

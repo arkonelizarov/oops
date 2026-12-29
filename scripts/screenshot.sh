@@ -1,5 +1,5 @@
 #!/bin/bash
-# Draws docs/screenshot.png, docs/logo.png and docs/icon.png. Run build.sh first. Opens nothing and changes no layout.
+# Draws docs/screenshot.png, docs/logo.png and docs/icon.png. Run build.sh first. Draws into memory: shows no window, takes no focus, changes no layout.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 products=build/xcode.noindex/Build/Products/Release

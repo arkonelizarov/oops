@@ -21,6 +21,7 @@ The details are in [SECURITY-STANDARD.md](SECURITY-STANDARD.md).
 - 2.1. Oops does not see which keys you press or what you write in other apps.
 - 2.2. Oops changes only the keyboard layout.
 - 2.3. Oops knows which app is in front, but does not read window titles or pages.
+- 2.4. Claude can reach Oops only after you turn on Claude access. It can keep apps in English or Russian and update Oops, but never sees what you type, which app is in front or which layout is on.
 
 ## 3. What is stored
 
@@ -39,3 +40,4 @@ The details are in [SECURITY-STANDARD.md](SECURITY-STANDARD.md).
 ## 6. What this does not protect from
 
 - 6.1. Other programs can change the layout too.
+- 6.2. With Claude access on, the names of the apps you chose go to Claude's AI service.
