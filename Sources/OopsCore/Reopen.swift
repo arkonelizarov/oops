@@ -7,7 +7,7 @@ public enum Reopen {
     /// For about a second macOS may still take the ended copy for a running one. `open` then starts nothing and reports
     /// no error, so the script looks whether this user's Oops really runs and tries again.
     public static func script(open: String = "/usr/bin/open",
-                              isRunning: String = "/usr/bin/pgrep -U \(getuid()) -x Oops") -> String {
+                              isRunning: String = isRunning()) -> String {
         """
         while /bin/kill -0 "$1" 2>/dev/null; do sleep 0.2; done
         for try in 1 2 3 4 5 6 7 8 9 10; do
@@ -19,5 +19,11 @@ public enum Reopen {
         done
         exit 1
         """
+    }
+
+    /// Looks for the app itself, of this user. The program that Claude starts with `--mcp` has the same name, may outlive
+    /// an update, and is not the app.
+    public static func isRunning(list: String = "/bin/ps -ww -U \"$(/usr/bin/id -u)\" -o ucomm=,args=") -> String {
+        "\(list) | /usr/bin/awk '$1 == \"Oops\" && !/ --mcp *$/ { found = 1 } END { exit !found }'"
     }
 }

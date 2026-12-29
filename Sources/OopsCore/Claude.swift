@@ -31,8 +31,9 @@ public struct ConnectHint {
     public static let key = "claudeConnectShown"
     /// Installed copies keep this address, so it must stay as it is.
     public static let help = URL(string: "https://superdone.co/oops#claude")!
-    public static let title = "Now connect Claude to Oops"
-    public static let detail = "The names of the apps you choose go to its AI service."
+    public static let title = "Now connect Claude."
+    /// What goes to Claude's AI service, said by the robot while access is off.
+    public static let whatClaudeGets = "App names go to its AI service."
     public static let button = "Show How"
 
     private let settings: SettingsStore

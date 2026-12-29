@@ -35,7 +35,6 @@ struct PanelView: View {
 
     @ViewBuilder private var main: some View {
         // A message takes the place of the header, so the window does not jump.
-        // The line that says to connect Claude (`model.offersClaudeHelp`) waits for its look to be chosen.
         header
             .opacity(model.message == nil ? 1 : 0)
             .accessibilityHidden(model.message != nil)
@@ -46,6 +45,7 @@ struct PanelView: View {
             Text("Click + to lock a language to an app.").font(.callout).foregroundStyle(.secondary)
         }
         if model.rules.count > 8 { ScrollView { rows }.frame(height: 300) } else if !model.rules.isEmpty { rows }
+        if model.offersClaudeHelp { ConnectStrip(model: model) }
         footer
     }
 
@@ -98,7 +98,7 @@ struct PanelView: View {
                 button(.claude, model.claudeAccess ? .claudeOn : .claudeOff, isOn: model.claudeAccess) { model.setClaudeAccess(!model.claudeAccess) }
                     .accessibilityLabel("Claude access")
                     .accessibilityValue(model.claudeAccess ? "On" : "Off")
-                    .accessibilityHint("Lets Claude keep apps in English or Russian and update Oops. The names of the apps you choose go to its AI service.")
+                    .accessibilityHint(model.claudeAccess ? "Turn off Claude access." : "Turn on Claude access. \(ConnectHint.whatClaudeGets)")
                 button(.launch, model.autoLaunch ? .launchOn : .launchOff, isOn: model.autoLaunch) { model.setAutoLaunch(!model.autoLaunch) }
                     .accessibilityLabel("Auto-launch")
                     .accessibilityValue(model.autoLaunch ? "On" : "Off")
@@ -131,16 +131,17 @@ struct PanelView: View {
         if let tipText {
             Text(tipText)
                 .font(.caption)
-                // A long one takes two lines, so it stays beside the icons.
-                .lineLimit(2)
+                // A long one takes up to three lines.
+                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.12)))
                 .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
-                // Wider than the space between the icons, so two lines are enough: it may cover the plus meanwhile.
-                .frame(width: 145, alignment: hovered == .add ? .leading : .trailing)
+                // Wider than the space between the icons, so fewer lines are needed: it may cover the plus meanwhile.
+                // One line sits on the icons; more lines go upwards, never past the bottom of the window.
+                .frame(width: 145, height: 24, alignment: hovered == .add ? .bottomLeading : .bottomTrailing)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -149,7 +150,7 @@ struct PanelView: View {
     private var tipText: String? {
         switch hovered {
         case .add: "Add an app"
-        case .claude: model.claudeAccess ? "Claude access on" : "Claude access off"
+        case .claude: model.claudeAccess ? "Claude access on" : "Turn on Claude access. \(ConnectHint.whatClaudeGets)"
         case .launch: "Auto-launch \(model.autoLaunch ? "on" : "off")"
         case .update where model.autoUpdate && model.updateNote != nil: model.updateNote
         case .update: "Auto-update \(model.autoUpdate ? "on" : "off"), \(version)"
@@ -327,5 +328,28 @@ private struct AppPicker: View {
         .padding(.vertical, 4)
         .background(isMarked ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
+    }
+}
+
+/// "Now connect Claude." above the icons, with the button to the help. A line of its own, so it covers nothing; the window
+/// grows by its height. Seen until Show How is pressed or Claude access is turned off. Oops cannot know whether Claude is
+/// connected, so it never says so.
+struct ConnectStrip: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(ConnectHint.title).font(.callout).lineLimit(1)
+            Spacer(minLength: 0)
+            Button(ConnectHint.button) { model.openClaudeHelp() }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .accessibilityHint("Opens the instructions on superdone.co")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .background { RoundedRectangle(cornerRadius: 9).fill(Color.accentColor.opacity(0.10)) }
+        .accessibilityElement(children: .contain)
     }
 }

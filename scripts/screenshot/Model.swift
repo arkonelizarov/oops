@@ -26,8 +26,8 @@ import OopsCore
         let (recommended, others) = Recommended.split(apps) { $0.id }
         return recommended + others
     }() : nil
-    @Published var claudeAccess = CommandLine.arguments.contains("claude")
-    @Published var offersClaudeHelp = CommandLine.arguments.contains("claude")
+    @Published var claudeAccess = CommandLine.arguments.contains("claude") || CommandLine.arguments.contains("connect")
+    @Published var offersClaudeHelp = CommandLine.arguments.contains("connect")
     func setClaudeAccess(_ on: Bool) {}
     func openClaudeHelp() {}
     func setAutoLaunch(_ on: Bool) {}
