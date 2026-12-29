@@ -25,6 +25,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Claude may keep languages for apps and update Oops. Off until the person turns it on. Always what is saved.
+    @Published private(set) var claudeAccess = false
+    /// The window says that Claude has to be connected, from turning access on until the help is opened.
+    @Published private(set) var offersClaudeHelp = false
+    private var lastAsked: ContinuousClock.Instant?
+
     /// The bundle identifier up to 0.2.2.
     static let oldBundleID = "com.arkonelizarov.oops"
     private let move: Move.Result
@@ -73,11 +79,19 @@ final class AppModel: ObservableObject {
                            object: nil, suspensionBehavior: .deliverImmediately)
         layouts = Keyboard.choices()
         activate(NSWorkspace.shared.frontmostApplication)
+
+        // From the programs that Claude starts. They say nothing but "now", so a forged one can only make Oops read its own
+        // rules again, or install a signed release, and the second only while access is on.
+        system.addObserver(self, selector: #selector(rulesChangedElsewhere), name: ClaudeMode.rulesChanged, object: nil, suspensionBehavior: .deliverImmediately)
+        system.addObserver(self, selector: #selector(updateAsked), name: ClaudeMode.updateNow, object: nil, suspensionBehavior: .deliverImmediately)
+        readAccess()
     }
 
     func windowOpens() {
         // It may have been changed in System Settings meanwhile.
         readAutoLaunch()
+        readAccess()
+        readRules()
         message = Place.message(message, app: "Oops", isReadOnly: isReadOnly)
     }
 
@@ -179,8 +193,7 @@ final class AppModel: ObservableObject {
     func add(_ app: AppInfo) {
         closeList()
         guard let layout = Recommended.layout(for: app.id, current: currentLayout, from: layouts) else { return }
-        guard !rules.contains(where: { $0.app == app.id }) else { return }
-        save(rules + [Rule(app: app.id, name: app.name, layout: layout.id)])
+        change { rules in rules.contains(where: { $0.app == app.id }) ? rules : rules + [Rule(app: app.id, name: app.name, layout: layout.id)] }
     }
 
     /// For apps outside the usual folders.
@@ -207,16 +220,70 @@ final class AppModel: ObservableObject {
     }
 
     func set(_ layout: String, for rule: Rule) {
-        save(rules.map { $0.id == rule.id ? Rule(app: $0.app, name: $0.name, layout: layout) : $0 })
+        change { rules in rules.map { $0.id == rule.id ? Rule(app: $0.app, name: $0.name, layout: layout) : $0 } }
     }
 
-    func remove(_ rule: Rule) { save(rules.filter { $0.id != rule.id }) }
+    func remove(_ rule: Rule) { change { rules in rules.filter { $0.id != rule.id } } }
 
-    private func save(_ new: [Rule]) {
+    private var bundleID: String { Bundle.main.bundleIdentifier ?? "" }
+    private func synchronize() { CFPreferencesAppSynchronize(bundleID as CFString) }
+
+    /// On the rules as they are saved now: Claude may have changed them since this window read them.
+    private func change(_ transform: ([Rule]) throws -> [Rule]) {
+        do {
+            show(try RuleStore.change(defaults, synchronize: synchronize, transform))
+        } catch {
+            message = "Could not save the list of apps. Please try again."
+            readRules()
+        }
+    }
+
+    private func show(_ new: [Rule]) {
+        guard new != rules else { return }
         rules = new
-        // Encoding a few strings cannot fail.
-        defaults.set(try? JSONEncoder().encode(new), forKey: "rules")
         obey(keeper.rulesChanged(Rule.table(new), situation()))
+    }
+
+    private func readRules() {
+        synchronize()
+        show(Rule.load(from: defaults))
+    }
+
+    @objc private func rulesChangedElsewhere() { readRules() }
+
+    // MARK: - Claude
+
+    /// What is saved, read again: also changed by `defaults write`, and the window shows only what is true.
+    @discardableResult
+    private func readAccess() -> Bool {
+        let isOn = ClaudeAccess.isOn(bundleID: bundleID)
+        if claudeAccess != isOn { claudeAccess = isOn }
+        let offers = ConnectHint(defaults).isShown(accessOn: isOn)
+        if offersClaudeHelp != offers { offersClaudeHelp = offers }
+        return isOn
+    }
+
+    func setClaudeAccess(_ on: Bool) {
+        defaults.set(on, forKey: ClaudeAccess.key)
+        ConnectHint(defaults).accessChanged()
+        if readAccess() != on { message = "Could not change Claude access. It stays \(on ? "off" : "on")." }
+    }
+
+    func openClaudeHelp() {
+        ConnectHint(defaults).helpShown()
+        readAccess()
+        NSWorkspace.shared.open(ConnectHint.help)
+    }
+
+    /// Claude asked for an update: installed by the usual rules, also with Auto-update off, while access stays on.
+    /// At most once a minute, so that a flood of requests does not send Oops to GitHub each time.
+    @objc private func updateAsked() {
+        let clock = ContinuousClock()
+        if let last = lastAsked, clock.now - last < ClaudeUpdate.checkPause { return }
+        guard readAccess() else { return }
+        lastAsked = clock.now
+        let updater = updater, stillOn: @MainActor () -> Bool = { [weak self] in self?.readAccess() ?? false }
+        Task { await updater.check(asked: stillOn) }
     }
 
     // MARK: - Auto-launch

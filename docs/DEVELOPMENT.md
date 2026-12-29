@@ -31,6 +31,12 @@ flowchart LR
 | `Sources/Oops` | The icon, the window, talking to macOS, and updates |
 | `Sources/OopsCore` | Everything that can be decided and tested without a window: rules, settings, checks of a download |
 
+**Claude.** Claude Code starts the same program with `--mcp` (`ClaudeMode`, `OopsCore/MCP.swift`). It has no icon and no
+window, never switches the keyboard, and does its work in a second process of its own. It changes the rules under
+`rules.lock` and tells the open app, with a notification without content, to read them again. For an update it asks the open
+app, or installs by itself when Oops is closed. The tools are in `docs/mcp-tools.json`; a test compares them with the program,
+and `scripts/test-mcp-process.sh` tests the processes for real, outside the app.
+
 **Processes.** The person or macOS at login starts the app, with the person's own rights. If it ends, layouts simply stop being
 locked until the next start. After an update, a short `/bin/sh` script waits for the old copy to end and opens the new one.
 
@@ -42,6 +48,8 @@ locked until the next start. After an update, a short `/bin/sh` script waits for
 | Damaged rules, put aside and never overwritten | The same file |
 | The layout of all other apps, Auto-update, what was last chosen for Auto-launch | The same file |
 | Whether Oops opens at login | macOS |
+| Claude access and whether its help was opened | The same file |
+| Locks for the rules and for an update, empty | `~/Library/Application Support/Oops`, folder `0700` |
 | An update on its way | A temporary folder, removed afterwards |
 
 Only your own account can read and write the settings file (`0600`, set by macOS). It has no time limit: it stays until you delete it, also

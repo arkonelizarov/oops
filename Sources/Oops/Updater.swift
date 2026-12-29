@@ -63,9 +63,17 @@ final class Updater {
     /// Someone may have replaced the app by hand since this copy started.
     private var newest: Build { Release.build(of: installed).map { Build.newest(current, $0) } ?? current }
 
-    /// Looks for a newer release right now and installs it.
-    func check() async {
-        guard !repository.isEmpty, !team.isEmpty, isEnabled(), !isRunning else { return }
+    var isSet: Bool { !repository.isEmpty && !team.isEmpty }
+    /// Also false when macOS runs a fresh download from a read-only place.
+    var canReplace: Bool { FileManager.default.isWritableFile(atPath: installed.deletingLastPathComponent().path) }
+    /// One update at a time, by the app or by a program that Claude started. In the person's own folder.
+    static var lock: URL { RuleStore.lock.deletingLastPathComponent().appending(path: "update.lock") }
+
+    /// Looks for a newer release right now and installs it. `asked` is a request from Claude: it is followed even with
+    /// Auto-update off, while `asked` says Claude access is still on.
+    func check(asked: (@MainActor () -> Bool)? = nil) async {
+        let isEnabled = asked ?? isEnabled
+        guard isSet, isEnabled(), !isRunning else { return }
         isRunning = true
         defer { isRunning = false }
         clearing?.cancel()
@@ -73,10 +81,9 @@ final class Updater {
         let folder = FileManager.default.temporaryDirectory.appending(path: "Oops-update-" + UUID().uuidString)
         defer { Unpack.remove(folder) }
         do {
-            let release = try await latestRelease()
+            let release = try await latest()
             if newest.version < release.version {
-                // Also when macOS runs a fresh download from a read-only place.
-                guard FileManager.default.isWritableFile(atPath: installed.deletingLastPathComponent().path) else {
+                guard canReplace else {
                     onNote("Move Oops to Applications to update")
                     return
                 }
@@ -84,7 +91,7 @@ final class Updater {
                 let app = try await download(release, to: folder)
                 try await verify(app, version: release.version)
                 guard Release.build(of: app)?.isNewer(than: newest) == true else { throw OopsError("The download is not newer than this copy.") }
-                try await whenUnused(check: { try await verify(app, version: release.version) }, install: {
+                try await whenUnused(while: isEnabled, check: { try await verify(app, version: release.version) }, install: {
                     guard try install(app, version: release.version) else { return }
                     // Quitting skips the usual cleanup.
                     Unpack.remove(folder)
@@ -106,8 +113,9 @@ final class Updater {
         }
     }
 
-    /// Installs once nobody uses the window, or not at all if auto-update is turned off meanwhile.
-    func whenUnused(check: () async throws -> Void, install: () throws -> Void) async throws {
+    /// Installs once nobody uses the window, or not at all if auto-update (or Claude access, for Claude's request) is turned off meanwhile.
+    func whenUnused(while isEnabled: (@MainActor () -> Bool)? = nil, check: () async throws -> Void, install: () throws -> Void) async throws {
+        let isEnabled = isEnabled ?? self.isEnabled
         while isEnabled() {
             if mayRestart() {
                 // Once more, because the wait may have been long.
@@ -119,7 +127,7 @@ final class Updater {
         }
     }
 
-    private func latestRelease() async throws -> Release {
+    func latest() async throws -> Release {
         var request = URLRequest(url: try Release.latest(of: repository))
         request.httpMethod = "HEAD"
         let (bytes, answer) = try await ask(request, follows: false)
@@ -181,6 +189,7 @@ final class Updater {
         guard SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess else {
             throw OopsError("The download is not signed by Oops's developer.")
         }
+        guard Release.build(of: app) != nil else { throw OopsError("The download has no build number.") }
         guard Release.version(of: app) == version else { throw OopsError("The download is not the expected version.") }
     }
 
@@ -189,11 +198,35 @@ final class Updater {
     func install(_ app: URL, version: Version) throws -> Bool {
         guard let build = Release.build(of: app), build.version == version else { throw OopsError("The download is not the expected version.") }
         guard build.isNewer(than: newest) else { return false }
-        _ = try FileManager.default.replaceItemAt(installed, withItemAt: app)
+        try replace(with: app) {
+            // Much may have changed while the lock was waited for, such as Claude's program installing it.
+            guard build.isNewer(than: newest) else { throw OopsError("The installed copy is not older any more.") }
+        }
         let reopen = Process()
         reopen.executableURL = URL(filePath: "/bin/sh")
         reopen.arguments = ["-c", Reopen.script(), installed.path, String(ProcessInfo.processInfo.processIdentifier), Self.quietly]
         try reopen.run()
         return true
+    }
+
+    /// Swaps the app in one step, under the update lock. `check` runs under the lock right before, and stops it by throwing.
+    func replace(with app: URL, check: () throws -> Void = {}) throws {
+        _ = try? FileManager.default.createDirectory(at: Self.lock.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        guard let held = FileLock(Self.lock, waiting: .seconds(30)) else { throw OopsError("Another update is being installed.") }
+        defer { withExtendedLifetime(held) {} }
+        try check()
+        _ = try FileManager.default.replaceItemAt(installed, withItemAt: app)
+    }
+
+    /// The app at `app` is signed by Oops's developer.
+    nonisolated func isSigned(_ app: URL) -> Bool {
+        var code: SecStaticCode?
+        var requirement: SecRequirement?
+        let text = Signature.requirement(identifier: bundleID, team: team)
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement else { return false }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
+        return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
     }
 }

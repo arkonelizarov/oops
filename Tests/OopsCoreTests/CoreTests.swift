@@ -644,6 +644,23 @@ final class BuildTests: XCTestCase {
 }
 
 final class ReopenTests: XCTestCase {
+    /// The program that Claude talks to has the same name, and is not the app. Tried on lines of text, so no program starts.
+    func testDoesNotTakeClaudesProgramForTheApp() throws {
+        let app = "Oops /Applications/Oops.app/Contents/MacOS/Oops"
+        let cases: [([String], Bool)] = [
+            ([app], true), ([app + " --quietly"], true), ([app + " --mcp"], false), ([], false),
+            (["zsh vim Oops", "OopsHelper /Oops"], false), ([app + " --mcp", app], true),
+        ]
+        for (lines, isThere) in cases {
+            let shell = Process(), list = lines.map { "echo '\($0)'" }.joined(separator: "; ")
+            shell.executableURL = URL(filePath: "/bin/sh")
+            shell.arguments = ["-c", Reopen.isRunning(list: "{ :; \(list.isEmpty ? ":" : list); }")]
+            try shell.run()
+            shell.waitUntilExit()
+            XCTAssertEqual(shell.terminationStatus == 0, isThere, "\(lines)")
+        }
+    }
+
     /// Runs the script with a stand-in for `open` that starts Oops only at the given try.
     private func reopen(startsAt start: Int) throws -> (opened: [String], status: Int32?) {
         let folder = FileManager.default.temporaryDirectory.appending(path: "OopsTests-\(UUID().uuidString)")

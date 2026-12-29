@@ -55,6 +55,12 @@ public struct Rule: Codable, Identifiable, Equatable, Sendable {
         return []
     }
 
+    /// The saved rules, read without changing anything. Nil when they cannot be read.
+    public static func peek(from settings: SettingsStore) -> [Rule]? {
+        guard let saved = settings.object(forKey: "rules") else { return [] }
+        return (saved as? Data).flatMap { try? JSONDecoder().decode([Rule].self, from: $0) }
+    }
+
     /// The rules as the keeper needs them. With duplicates, the last one counts.
     public static func table(_ rules: [Rule]) -> [String: String] {
         Dictionary(rules.map { ($0.app, $0.layout) }) { $1 }

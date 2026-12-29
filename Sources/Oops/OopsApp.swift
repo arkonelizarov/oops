@@ -1,4 +1,5 @@
 import Combine
+import OopsCore
 import SwiftUI
 
 @main
@@ -11,6 +12,14 @@ final class OopsApp: NSObject, NSApplicationDelegate {
     private var watching: Set<AnyCancellable> = []
 
     static func main() {
+        // First of all: Claude's program gets no icon, no window and no other copy closed.
+        switch MCPMode.asked(CommandLine.arguments) {
+        case .yes: MCPMode.run { ClaudeMode.app() }
+        case .wrongly:
+            FileHandle.standardError.write(Data("Oops: --mcp takes no other arguments.\n".utf8))
+            exit(64)
+        case .no: break
+        }
         // With the old identifier macOS takes Oops for another app.
         OneCopy.keep([AppModel.oldBundleID, Bundle.main.bundleIdentifier ?? ""])
         // Only now: the model reads and moves the settings when it is made.
