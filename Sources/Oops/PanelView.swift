@@ -7,6 +7,8 @@ struct PanelView: View {
     @ObservedObject var model: AppModel
     /// The footer icon under the pointer.
     @State var hovered: FooterItem?
+    /// An icon just clicked, whose tip stays away until the pointer leaves it.
+    @State private var quiet: FooterItem?
     /// The app under the pointer.
     @State var hoveredRule: Rule.ID?
 
@@ -95,7 +97,12 @@ struct PanelView: View {
             Spacer().overlay(alignment: hovered == .add ? .leading : .trailing) { tip }
             // 16 points between the icons: each has 5 more on every side to click.
             HStack(spacing: 6) {
-                button(.claude, model.claudeAccess ? .claudeOn : .claudeOff, isOn: model.claudeAccess) { model.setClaudeAccess(!model.claudeAccess) }
+                button(.claude, model.claudeAccess ? .claudeOn : .claudeOff, isOn: model.claudeAccess) {
+                    // Its tip would cover the strip that appears: it stays away until the pointer leaves and comes back.
+                    quiet = .claude
+                    hovered = nil
+                    model.setClaudeAccess(!model.claudeAccess)
+                }
                     .accessibilityLabel("Claude access")
                     .accessibilityValue(model.claudeAccess ? "On" : "Off")
                     .accessibilityHint(model.claudeAccess ? "Turn off Claude access." : "Turn on Claude access. \(ConnectHint.whatClaudeGets)")
@@ -131,8 +138,8 @@ struct PanelView: View {
         if let tipText {
             Text(tipText)
                 .font(.caption)
-                // A long one takes up to three lines.
-                .lineLimit(3)
+                // A long one takes up to four lines.
+                .lineLimit(4)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
@@ -160,7 +167,8 @@ struct PanelView: View {
     }
 
     private func hover(_ icon: FooterItem, _ inside: Bool) {
-        if inside { hovered = icon } else if hovered == icon { hovered = nil }
+        if !inside, quiet == icon { quiet = nil }
+        if inside, quiet != icon { hovered = icon } else if hovered == icon { hovered = nil }
     }
 }
 

@@ -33,7 +33,7 @@ public struct ConnectHint {
     public static let help = URL(string: "https://superdone.co/oops#claude")!
     public static let title = "Now connect Claude."
     /// What goes to Claude's AI service, said by the robot while access is off.
-    public static let whatClaudeGets = "App names go to its AI service."
+    public static let whatClaudeGets = "The names of the apps you choose go to its AI service."
     public static let button = "Show How"
 
     private let settings: SettingsStore
@@ -60,14 +60,16 @@ public enum RuleStore {
     }
 
     /// Reads the rules again, changes them with `transform`, writes them and reads them back. `synchronize` makes the
-    /// settings of other processes visible here, and those written here visible to them.
-    public static func change(_ settings: SettingsStore, lock: URL = lock, synchronize: () -> Void,
+    /// settings of other processes visible here, and those written here visible to them. `isAllowed` is asked under the
+    /// lock, right before the change: Claude access may have been turned off while the lock was waited for.
+    public static func change(_ settings: SettingsStore, lock: URL = lock, synchronize: () -> Void, isAllowed: () -> Bool = { true },
                               _ transform: ([Rule]) throws -> [Rule]) throws -> [Rule] {
         _ = try? FileManager.default.createDirectory(at: lock.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
         guard let held = FileLock(lock) else { throw OopsError("Another change of the list is being saved. Try again.") }
         defer { withExtendedLifetime(held) {} }
         synchronize()
+        guard isAllowed() else { throw OopsTools.Refusal(OopsTools.whereToAllow) }
         let new = try transform(Rule.load(from: settings))
         settings.set(try JSONEncoder().encode(new), forKey: "rules")
         synchronize()

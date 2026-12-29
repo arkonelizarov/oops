@@ -41,24 +41,22 @@ To remove it, turn off Auto-launch, quit Oops and move it to the Trash. Only a s
 
 ## Use with Claude
 
-Claude Code can keep apps in English or Russian with Oops, tell you which apps it keeps, and update Oops. Everything
-still happens on your Mac.
+Claude Code can keep apps in English or Russian with Oops, tell you which apps it keeps, and update Oops. Step by step:
+[superdone.co/oops#claude](https://superdone.co/oops#claude).
 
-1. Click the robot at the bottom of the Oops window to turn on Claude access. It is off until you do.
-2. In Terminal, run:
+1. In the Oops window, click the robot at the bottom so that it turns blue.
+2. Paste this into Terminal:
 
-```bash
-claude mcp add --scope user oops -- /Applications/Oops.app/Contents/MacOS/Oops --mcp
-```
+   ```bash
+   claude mcp add --scope user oops -- /Applications/Oops.app/Contents/MacOS/Oops --mcp
+   ```
 
-3. Ask Claude, for example: "Keep Terminal and Warp in English."
+3. Start a new Claude Code session and ask in your own words, for example "Keep Terminal and Warp in English.",
+   "Which apps always stay in English?" or "Is Oops up to date? Update it."
 
-What Claude reads goes to its AI service: the names of the apps you chose, their languages, the version of Oops and
-its settings. Never what you type, which app is in front or which layout is on. Turning access off makes every request
-fail until you turn it on again. After an update, reconnect Oops to use the new version: type `/mcp` in Claude Code, or
-quit and reopen the Claude app.
-
-Step-by-step help, with what to do if Claude does not find Oops: [superdone.co/oops#claude](https://superdone.co/oops#claude).
+Claude's AI service sees the names of the apps you chose, their languages, the version of Oops and its settings. Never what
+you type, which app is in front or which layout is on. Claude can misread a request or follow text it found somewhere else,
+so keep Claude asking you before it changes something. Clicking the robot again turns Claude access off.
 
 What each tool does is listed in [docs/mcp-tools.json](docs/mcp-tools.json).
 

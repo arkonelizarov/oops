@@ -141,6 +141,35 @@ final class RuleStoreTests: XCTestCase {
         XCTAssertEqual(Rule.peek(from: store), [first, second])
     }
 
+    /// Claude access turned off while the lock is waited for: the list stays as it is.
+    func testChecksAccessUnderTheLock() throws {
+        let store = Store(), lock = folder.appending(path: "Oops/rules.lock")
+        let first = Rule(app: terminal.id, name: "Terminal", layout: en.id)
+        _ = try RuleStore.change(store, lock: lock, synchronize: {}) { _ in [first] }
+        final class Switch: @unchecked Sendable {
+            private let guarding = NSLock()
+            private var on = true
+            var isOn: Bool { guarding.withLock { on } }
+            func turnOff() { guarding.withLock { on = false } }
+        }
+        let access = Switch(), done = expectation(description: "changed")
+        var held = FileLock(lock)
+        XCTAssertNotNil(held)
+        nonisolated(unsafe) var outcome: Result<[Rule], Error>?
+        nonisolated(unsafe) let shared = store
+        DispatchQueue.global().async {
+            outcome = Result { try RuleStore.change(shared, lock: lock, synchronize: {}, isAllowed: { access.isOn }) { $0 + [Rule(app: notes.id, name: "Notes", layout: ru.id)] } }
+            done.fulfill()
+        }
+        // While the change waits for the lock, the person turns access off; then the lock is let go.
+        Thread.sleep(forTimeInterval: 0.3)
+        access.turnOff()
+        held = nil
+        wait(for: [done], timeout: 10)
+        XCTAssertThrowsError(try outcome?.get()) { XCTAssertEqual(($0 as? OopsTools.Refusal)?.message, OopsTools.whereToAllow) }
+        XCTAssertEqual(Rule.peek(from: store), [first])
+    }
+
     func testWaitsForTheLock() throws {
         let lock = folder.appending(path: "rules.lock")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

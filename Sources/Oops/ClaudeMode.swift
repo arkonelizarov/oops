@@ -68,10 +68,8 @@ enum ClaudeMode {
         do {
             let apps = try await apps()
             let layouts = Keyboard.choices()
-            // Access is read once more right before the change: the person may have turned it off meanwhile.
-            guard isAllowed else { return .message(OopsTools.whereToAllow, isError: true) }
             var chosen: OopsTools.App?
-            let rules = try RuleStore.change(defaults, synchronize: synchronize) { rules in
+            let rules = try RuleStore.change(defaults, synchronize: synchronize, isAllowed: { isAllowed }) { rules in
                 let app = try OopsTools.choose(asked, apps: apps, rules: rules)
                 chosen = app
                 return try OopsTools.setting(app, to: language, in: rules, layouts: layouts)
@@ -85,10 +83,9 @@ enum ClaudeMode {
     }
 
     private static func remove(_ asked: String) async -> MCPResult {
-        guard isAllowed else { return .message(OopsTools.whereToAllow, isError: true) }
         do {
             var chosen: OopsTools.App?
-            let rules = try RuleStore.change(defaults, synchronize: synchronize) { rules in
+            let rules = try RuleStore.change(defaults, synchronize: synchronize, isAllowed: { isAllowed }) { rules in
                 let app = try OopsTools.chooseRuled(asked, rules: rules)
                 chosen = app
                 return rules.filter { $0.app != app.id }
